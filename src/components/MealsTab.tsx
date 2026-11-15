@@ -68,7 +68,8 @@ export default function MealsTab({ meals, today, onEditDay, onPlan }: Props) {
 
   const chooseView = (v: View) => {
     setView(v);
-    if (v === "month") setAnchor((a) => monthStart(a || today));
+    // Every switch starts from today (or the current month), not wherever you had paged to.
+    setAnchor(v === "month" ? monthStart(today) : "");
     try {
       localStorage.setItem(STORAGE_KEY, v);
     } catch {

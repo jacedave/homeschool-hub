@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
     // Weather is refreshed every 30 minutes. If the service is slow or down, the page still loads
     // (with the last forecast, or none) rather than waiting on it.
     weather = await fetchJsonCached(
-      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true&daily=temperature_2m_max,temperature_2m_min,weathercode&temperature_unit=fahrenheit&timezone=${encodeURIComponent(FAMILY_TZ)}`,
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current_weather=true&daily=temperature_2m_max,temperature_2m_min,weathercode&hourly=weathercode&forecast_days=4&temperature_unit=fahrenheit&timezone=${encodeURIComponent(FAMILY_TZ)}`,
       { ttlMs: 30 * 60 * 1000, timeoutMs: 4000 }
     );
   } catch {

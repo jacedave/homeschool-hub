@@ -1,4 +1,4 @@
-import { Contribution, Kid, MealItem, RewardItem, ShoppingItem, TaskItem } from "./types";
+import { Contribution, Countdown, Kid, MealItem, RewardItem, ShoppingItem, TaskItem } from "./types";
 
 export const DEMO_KIDS: Kid[] = [
   { id: "k1", name: "Alex", stars: 14, color: "blue" },
@@ -71,4 +71,9 @@ export const DEMO_SHOPPING: ShoppingItem[] = [
   { id: "s2", item: "Raw Milk & Heavy Cream", category: "Dairy", checked: false },
   { id: "s3", item: "Apples & Bananas", category: "Produce", checked: false },
   { id: "s4", item: "Mozzarella Cheese", category: "Dairy", checked: true },
+];
+
+export const DEMO_COUNTDOWNS: Countdown[] = [
+  { id: "cd1", name: "Alex's Birthday", date: "2016-12-14", yearly: true, icon: "🎂" },
+  { id: "cd2", name: "Beach Trip", date: "2027-06-20", yearly: false, icon: "🏖️" },
 ];

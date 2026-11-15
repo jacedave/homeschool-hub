@@ -19,6 +19,7 @@ interface Props {
   onFulfill: (r: Redemption) => void;
   parentMode: boolean;
   onEditReward: (r: RewardItem) => void;
+  today: string;
 }
 
 const BANNERS = [
@@ -29,7 +30,7 @@ const BANNERS = [
   "from-purple-300 to-violet-400",
 ];
 
-export default function RewardsTab({ kids, rewards, contributions, onDeposit, onWithdraw, onAddReward, redemptions, onFulfill, parentMode, onEditReward }: Props) {
+export default function RewardsTab({ kids, rewards, contributions, onDeposit, onWithdraw, onAddReward, redemptions, onFulfill, parentMode, onEditReward, today }: Props) {
   const [selected, setSelected] = useState<Record<string, string>>({});
   const [view, setView] = useState<"store" | "tracker">("store");
   const pending = redemptions.filter((r) => !r.fulfilled).length;
@@ -56,7 +57,7 @@ export default function RewardsTab({ kids, rewards, contributions, onDeposit, on
       </div>
 
       {view === "tracker" ? (
-        <RewardTracker kids={kids} rewards={rewards} contributions={contributions} redemptions={redemptions} onFulfill={onFulfill} />
+        <RewardTracker kids={kids} rewards={rewards} contributions={contributions} redemptions={redemptions} onFulfill={onFulfill} today={today} />
       ) : (
         <div className="grid grid-cols-2 gap-5">
           {rewards.map((r, idx) => {

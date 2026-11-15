@@ -69,6 +69,12 @@ export interface ShoppingItem {
   item: string;
   category: string;
   checked: boolean;
+  /** The day it was checked off. Checked items are only listed for a week after this. */
+  checkedDate?: string;
+  /** How many to get. Left empty when it doesn't matter. */
+  quantity?: number;
+  /** A short note: brand, size, anything to remember. */
+  note?: string;
 }
 
 export interface CalendarEvent {
@@ -89,6 +95,8 @@ export interface Redemption {
   cost: number;
   date: string;
   fulfilled: boolean;
+  /** The day it was marked as given. Given rewards are only listed for a few days after this. */
+  fulfilledDate?: string;
 }
 
 export interface SleepSettings {
@@ -96,6 +104,8 @@ export interface SleepSettings {
   /** 24h "HH:MM" device-local times. */
   sleepAt: string;
   wakeAt: string;
+  /** Photo frame: plain dark behind photos that don't fill the screen, instead of a blurred copy. */
+  plainFrame?: boolean;
 }
 
 export interface WeatherData {
@@ -104,7 +114,23 @@ export interface WeatherData {
     time: string[];
     temperature_2m_max: number[];
     temperature_2m_min: number[];
+    weathercode?: number[];
   };
+  hourly?: {
+    time: string[];
+    weathercode: number[];
+  };
+}
+
+/** A date the family wants a countdown to (a birthday, a trip). Holidays are built in, not stored. */
+export interface Countdown {
+  id: string;
+  name: string;
+  /** "YYYY-MM-DD". For yearly dates only the month and day matter. */
+  date: string;
+  /** Repeats every year, like a birthday. */
+  yearly: boolean;
+  icon: string;
 }
 
 export interface CelebrationData {

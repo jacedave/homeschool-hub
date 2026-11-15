@@ -3,6 +3,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Family & Homeschool Hub",
+  // Photos from other sites (Google Photos, Pixabay) are loaded without sending where the request came from.
+  referrer: "no-referrer",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",

@@ -9,7 +9,10 @@ const AIRTABLE_TOKEN = process.env.AIRTABLE_TOKEN;
 const BASE_ID = process.env.AIRTABLE_BASE_ID;
 const TIME_ZONE = FAMILY_TZ;
 
-const WRITABLE_TABLES = ["Kids", "Tasks", "Rewards", "Meals", "Shopping", "Redemptions"];
+const WRITABLE_TABLES = ["Kids", "Tasks", "Rewards", "Meals", "Shopping", "Redemptions", "Countdowns"];
+
+/** Columns that are nice to have: if the base doesn't have them yet, a save goes through without them. */
+const OPTIONAL_FIELDS: Record<string, string[]> = { Shopping: ["CheckedDate"], Redemptions: ["FulfilledDate"] };
 
 interface AirtableRecord {
   id: string;
@@ -273,7 +276,7 @@ export async function GET(req: NextRequest) {
   if (blocked) return blocked;
 
   try {
-    const [kids, tasks, rewards, meals, shopping, contribRows, redemptionRows] = await Promise.all([
+    const [kids, tasks, rewards, meals, shopping, contribRows, redemptionRows, countdownRows] = await Promise.all([
       fetchTable("Kids"),
       fetchTable("Tasks"),
       fetchTable("Rewards"),
@@ -281,6 +284,7 @@ export async function GET(req: NextRequest) {
       fetchTable("Shopping"),
       fetchOptional("Contributions"),
       fetchOptional("Redemptions"),
+      fetchOptional("Countdowns"),
     ]);
     const kidObjs = sortKids(kids).map((r, i) => ({ ...toKid(r), color: pickColor(r.fields.Color, i) }));
     const lookup = kidLookup(kidObjs);
@@ -309,6 +313,18 @@ export async function GET(req: NextRequest) {
         toReset.map((r) => ({ id: r.id, fields: { Completed: false } }))
       );
       toReset.forEach((r) => (r.fields.Completed = false));
+    }
+
+    // Groceries that are checked off but have no date (checked before dates were tracked, or ticked in Airtable)
+    // count as checked today, so they drop off the list a week from now.
+    const undatedGroceries = shopping.filter((r) => r.fields.Checked && !r.fields.CheckedDate);
+    if (undatedGroceries.length && !missingColumns.has("Shopping.CheckedDate")) {
+      try {
+        await patchManyTolerant("Shopping", undatedGroceries.slice(0, 40).map((r) => ({ id: r.id, fields: { CheckedDate: today } })), ["CheckedDate"]);
+        if (!missingColumns.has("Shopping.CheckedDate")) undatedGroceries.forEach((r) => (r.fields.CheckedDate = today));
+      } catch (e) {
+        console.error("Grocery date fill skipped:", e instanceof Error ? e.message : e);
+      }
     }
 
     await syncNames(tasks, contribRows, redemptionRows, lookup, rewardTitles);
@@ -350,6 +366,7 @@ export async function GET(req: NextRequest) {
           cost: Number(r.fields.Cost || 0),
           date: String(r.fields.Date || ""),
           fulfilled: Boolean(r.fields.Fulfilled),
+          fulfilledDate: r.fields.FulfilledDate ? String(r.fields.FulfilledDate).slice(0, 10) : undefined,
         }))
         .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
       meals: meals.map((r) => ({
@@ -365,7 +382,19 @@ export async function GET(req: NextRequest) {
         item: String(r.fields.Item || ""),
         category: String(r.fields.Category || "General"),
         checked: Boolean(r.fields.Checked),
+        checkedDate: r.fields.CheckedDate ? String(r.fields.CheckedDate).slice(0, 10) : undefined,
+        quantity: Number(r.fields.Quantity) > 0 ? Number(r.fields.Quantity) : undefined,
+        note: r.fields.Description ? String(r.fields.Description) : undefined,
       })),
+      countdowns: countdownRows
+        .map((r) => ({
+          id: r.id,
+          name: String(r.fields.Name || ""),
+          date: r.fields.Date ? String(r.fields.Date).slice(0, 10) : "",
+          yearly: Boolean(r.fields.Repeats),
+          icon: String(r.fields.Icon || "📅"),
+        }))
+        .filter((c) => c.name && c.date),
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Unknown error";
@@ -683,7 +712,7 @@ export async function POST(req: NextRequest) {
           if (body.action === "update" && !body.recordId) return fail("recordId required");
           // If the base is missing a column, retry without it (or under its older spelling) instead of failing.
           let f = fields;
-          for (let attempt = 0; attempt < 3; attempt++) {
+          for (let attempt = 0; attempt < 4; attempt++) {
             try {
               return NextResponse.json(await write(f));
             } catch (e) {
@@ -694,6 +723,9 @@ export async function POST(req: NextRequest) {
               } else if (body.table === "Tasks" && missing === "Assignee" && "Assignee" in f) {
                 const { Assignee, ...rest } = f;
                 f = { ...rest, Asignee: Assignee };
+              } else if (missing && OPTIONAL_FIELDS[body.table as string]?.includes(missing) && missing in f) {
+                f = { ...f };
+                delete f[missing];
               } else {
                 throw e;
               }

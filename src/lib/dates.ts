@@ -49,3 +49,7 @@ export function mealFor(meals: MealItem[], date: string): MealItem | undefined {
   const weekday = label(date, { weekday: "long" }).toLowerCase();
   return meals.find((m) => m.date === date) ?? meals.find((m) => !m.date && m.day.toLowerCase() === weekday);
 }
+
+/** Whole days from `from` to `to` (negative if `to` is earlier). */
+export const daysBetween = (from: string, to: string) =>
+  Math.round((parse(to).getTime() - parse(from).getTime()) / 86_400_000);

@@ -3,6 +3,7 @@
 import React from "react";
 import { CheckCircle2, Gift, PiggyBank } from "lucide-react";
 import { kidColor } from "@/lib/colors";
+import { daysBetween } from "@/lib/dates";
 import { poolTotal } from "@/lib/rules";
 import type { Contribution, Kid, Redemption, RewardItem } from "@/lib/types";
 
@@ -12,14 +13,20 @@ interface Props {
   contributions: Contribution[];
   redemptions: Redemption[];
   onFulfill: (r: Redemption) => void;
+  today: string;
 }
+
+/** Rewards that were given out stay in History for this many days. Older ones are still in Airtable. */
+const HISTORY_DAYS = 3;
 
 const fmt = (d: string) => (d ? new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "");
 
 /** Parents' view: what's been earned and needs giving out, what's being saved for, and past rewards. */
-export default function RewardTracker({ kids, rewards, contributions, redemptions, onFulfill }: Props) {
+export default function RewardTracker({ kids, rewards, contributions, redemptions, onFulfill, today }: Props) {
   const toGive = redemptions.filter((r) => !r.fulfilled);
-  const given = redemptions.filter((r) => r.fulfilled);
+  // "Ready to give" never expires. History shows what was given in the last few days (using the date it was
+  // earned if the day it was given isn't recorded).
+  const given = redemptions.filter((r) => r.fulfilled && (!today || daysBetween(r.fulfilledDate ?? r.date, today) <= HISTORY_DAYS));
   const saving = rewards.filter((r) => poolTotal(r.id, contributions) > 0);
 
   return (

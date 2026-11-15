@@ -20,18 +20,22 @@ import RewardsTab from "@/components/RewardsTab";
 import { PhotoFrame, SleepScreen } from "@/components/Screensaver";
 import SettingsModal from "@/components/SettingsModal";
 import KidsManager from "@/components/KidsManager";
-import { CalendarTab, ShoppingTab } from "@/components/OtherTabs";
+import { CalendarTab, ShoppingTab, shoppingCategories } from "@/components/OtherTabs";
 import MealsTab from "@/components/MealsTab";
+import CountdownModal, { NewCountdown } from "@/components/CountdownModal";
+import ShoppingModal, { ShoppingDetails } from "@/components/ShoppingModal";
 import { MealEditor, MealPlanner, MealDay } from "@/components/MealModals";
 import { NewReward, NewTask, ParentPinModal, PinModal, RewardModal, TaskModal } from "@/components/Modals";
-import { DEMO_CONTRIBUTIONS, DEMO_KIDS, DEMO_MEALS, DEMO_REWARDS, DEMO_SHOPPING, DEMO_TASKS } from "@/lib/demoData";
+import { DEMO_CONTRIBUTIONS, DEMO_COUNTDOWNS, DEMO_KIDS, DEMO_MEALS, DEMO_REWARDS, DEMO_SHOPPING, DEMO_TASKS } from "@/lib/demoData";
 import { mealFor } from "@/lib/dates";
+import { buildCountdowns } from "@/lib/holidays";
 import { inSleepWindow, nextPriority, planTaskMove, poolTotal, remainingCost, todayIn, validateDeposit, type TaskPlacement } from "@/lib/rules";
 import { playVictorySound } from "@/lib/sound";
 import type {
   CalendarEvent,
   CelebrationData,
   Contribution,
+  Countdown,
   Kid,
   MealItem,
   Redemption,
@@ -86,6 +90,10 @@ export default function FamilyWallPlanner() {
   const [tasks, setTasks] = useState<TaskItem[]>(DEMO_TASKS);
   const [rewards, setRewards] = useState<RewardItem[]>(DEMO_REWARDS);
   const [contributions, setContributions] = useState<Contribution[]>(DEMO_CONTRIBUTIONS);
+  const [countdowns, setCountdowns] = useState<Countdown[]>(DEMO_COUNTDOWNS);
+  const [countdownModal, setCountdownModal] = useState<{ countdown?: Countdown } | null>(null);
+  const [shield, setShield] = useState(false);
+  const [editShopping, setEditShopping] = useState<ShoppingItem | null>(null);
   const [meals, setMeals] = useState<MealItem[]>(DEMO_MEALS);
   const [shopping, setShopping] = useState<ShoppingItem[]>(DEMO_SHOPPING);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
@@ -149,6 +157,7 @@ export default function FamilyWallPlanner() {
     setContributions(DEMO_CONTRIBUTIONS);
     setMeals(DEMO_MEALS);
     setShopping(DEMO_SHOPPING);
+    setCountdowns(DEMO_COUNTDOWNS);
     setRedemptions([]);
     showNotice("The saved PIN no longer works. Tap the lock to enter it again.");
   }, [showNotice]);
@@ -171,6 +180,7 @@ export default function FamilyWallPlanner() {
           if (hub.contributions) setContributions(hub.contributions);
           if (hub.meals?.length) setMeals(hub.meals);
           if (hub.shopping) setShopping(hub.shopping);
+          if (hub.countdowns) setCountdowns(hub.countdowns);
           if (hub.redemptions) setRedemptions(hub.redemptions);
         }
       } else if (hubRes.status === 401) {
@@ -247,11 +257,33 @@ export default function FamilyWallPlanner() {
     lastDayRef.current = today;
   }, [today, isLiveMode, fetchAllData]);
 
+  const screensaverRef = useRef(false);
+  useEffect(() => {
+    screensaverRef.current = screensaverActive;
+  }, [screensaverActive]);
+
+  /**
+   * Restarts the idle countdown. It deliberately does NOT close the photo screen: that screen closes itself
+   * when it is tapped. (Closing it as soon as a finger touched down let the tap land on whatever was underneath.)
+   */
   const resetIdleTimer = useCallback(() => {
-    setScreensaverActive(false);
+    if (screensaverRef.current) return;
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
     idleTimerRef.current = setTimeout(() => setScreensaverActive(true), 180000);
   }, []);
+
+  /** For a moment after the photo or sleep screen closes, swallow taps so nothing underneath is pressed by accident. */
+  const startShield = useCallback(() => {
+    setShield(true);
+    window.setTimeout(() => setShield(false), 700);
+  }, []);
+
+  const closeScreensaver = useCallback(() => {
+    screensaverRef.current = false;
+    setScreensaverActive(false);
+    startShield();
+    resetIdleTimer();
+  }, [resetIdleTimer, startShield]);
 
   useEffect(() => {
     resetIdleTimer();
@@ -638,11 +670,12 @@ export default function FamilyWallPlanner() {
   };
 
   const fulfill = (r: Redemption) => {
-    setRedemptions((p) => p.map((x) => (x.id === r.id ? { ...x, fulfilled: true } : x)));
+    const given = today || localDate();
+    setRedemptions((p) => p.map((x) => (x.id === r.id ? { ...x, fulfilled: true, fulfilledDate: given } : x)));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "update", table: "Redemptions", recordId: resolveId(r.id), fields: { Fulfilled: true } }), {
+    save(() => hubPost({ action: "update", table: "Redemptions", recordId: resolveId(r.id), fields: { Fulfilled: true, FulfilledDate: given } }), {
       error: "Couldn't save that change.",
-      revert: () => setRedemptions((p) => p.map((x) => (x.id === r.id ? { ...x, fulfilled: false } : x))),
+      revert: () => setRedemptions((p) => p.map((x) => (x.id === r.id ? { ...x, fulfilled: false, fulfilledDate: undefined } : x))),
     });
   };
 
@@ -782,30 +815,102 @@ export default function FamilyWallPlanner() {
     );
   };
 
+  /* ---------------- Countdown dates ---------------- */
+
+  const handleAddCountdown = (c: NewCountdown) => {
+    setCountdownModal(null);
+    const tempId = (isLiveMode ? "tmp-cd" : "demo-cd") + Date.now();
+    setCountdowns((p) => [...p, { ...c, id: tempId }]);
+    if (!isLiveMode) return;
+    save(() => hubPost({ action: "create", table: "Countdowns", fields: { Name: c.name, Date: c.date, Repeats: c.yearly, Icon: c.icon } }), {
+      error: "Couldn't add that date.",
+      onDone: (r) => r.id && (idMapRef.current[tempId] = r.id),
+      revert: () => setCountdowns((p) => p.filter((x) => x.id !== tempId)),
+    });
+  };
+
+  const handleEditCountdown = (cd: Countdown, c: NewCountdown) => {
+    setCountdownModal(null);
+    setCountdowns((p) => p.map((x) => (x.id === cd.id ? { ...x, ...c } : x)));
+    if (!isLiveMode) return;
+    save(() => hubPost({ action: "update", table: "Countdowns", recordId: resolveId(cd.id), fields: { Name: c.name, Date: c.date, Repeats: c.yearly, Icon: c.icon } }), {
+      error: "Couldn't save that date.",
+      revert: () => setCountdowns((p) => p.map((x) => (x.id === cd.id ? cd : x))),
+    });
+  };
+
+  const handleDeleteCountdown = (cd: Countdown) => {
+    setCountdownModal(null);
+    const index = countdowns.findIndex((x) => x.id === cd.id);
+    setCountdowns((p) => p.filter((x) => x.id !== cd.id));
+    if (!isLiveMode) return;
+    save(() => hubPost({ action: "delete", table: "Countdowns", recordId: resolveId(cd.id) }), {
+      error: "Couldn't delete that date.",
+      revert: () =>
+        setCountdowns((p) => {
+          const next = [...p];
+          next.splice(Math.min(index, next.length), 0, cd);
+          return next;
+        }),
+    });
+  };
+
   /* ---------------- Shopping ---------------- */
 
-  const handleAddShopping = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAddShopping = (category: string) => {
     const item = newShoppingItem.trim();
     if (!item) return;
     setNewShoppingItem("");
     const tempId = (isLiveMode ? "tmp-s" : "s-") + Date.now();
-    setShopping((p) => [{ id: tempId, item, category: "Grocery", checked: false }, ...p]);
+    setShopping((p) => [{ id: tempId, item, category, checked: false }, ...p]);
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "create", table: "Shopping", fields: { Item: item, Category: "Grocery", Checked: false } }), {
+    save(() => hubPost({ action: "create", table: "Shopping", fields: { Item: item, Category: category, Checked: false } }), {
       error: "Couldn't add the item.",
       onDone: (r) => r.id && (idMapRef.current[tempId] = r.id),
       revert: () => setShopping((p) => p.filter((x) => x.id !== tempId)),
     });
   };
 
+  const handleEditShopping = (it: ShoppingItem, d: ShoppingDetails) => {
+    setEditShopping(null);
+    setShopping((p) => p.map((x) => (x.id === it.id ? { ...x, item: d.item, category: d.category, quantity: d.quantity, note: d.note } : x)));
+    if (!isLiveMode) return;
+    save(
+      () =>
+        hubPost({
+          action: "update",
+          table: "Shopping",
+          recordId: resolveId(it.id),
+          fields: { Item: d.item, Category: d.category, Quantity: d.quantity ?? null, Description: d.note ?? "" },
+        }),
+      { error: "Couldn't save the item.", revert: () => setShopping((p) => p.map((x) => (x.id === it.id ? it : x))) }
+    );
+  };
+
+  const handleDeleteShopping = (it: ShoppingItem) => {
+    setEditShopping(null);
+    const index = shopping.findIndex((x) => x.id === it.id);
+    setShopping((p) => p.filter((x) => x.id !== it.id));
+    if (!isLiveMode) return;
+    save(() => hubPost({ action: "delete", table: "Shopping", recordId: resolveId(it.id) }), {
+      error: "Couldn't remove the item.",
+      revert: () =>
+        setShopping((p) => {
+          const next = [...p];
+          next.splice(Math.min(index, next.length), 0, it);
+          return next;
+        }),
+    });
+  };
+
   const toggleShoppingItem = (item: ShoppingItem) => {
     const checked = !item.checked;
-    setShopping((p) => p.map((s) => (s.id === item.id ? { ...s, checked } : s)));
+    const date = today || localDate();
+    setShopping((p) => p.map((s) => (s.id === item.id ? { ...s, checked, checkedDate: checked ? date : undefined } : s)));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "update", table: "Shopping", recordId: resolveId(item.id), fields: { Checked: checked } }), {
+    save(() => hubPost({ action: "update", table: "Shopping", recordId: resolveId(item.id), fields: { Checked: checked, CheckedDate: checked ? date : null } }), {
       error: "Couldn't save that change.",
-      revert: () => setShopping((p) => p.map((s) => (s.id === item.id ? { ...s, checked: !checked } : s))),
+      revert: () => setShopping((p) => p.map((s) => (s.id === item.id ? { ...s, checked: !checked, checkedDate: item.checkedDate } : s))),
     });
   };
 
@@ -820,10 +925,26 @@ export default function FamilyWallPlanner() {
       className="app-shell relative flex w-screen select-none flex-col overflow-hidden bg-sky-50 px-3 pt-3 text-slate-800"
     >
       {screensaverActive && (
-        <PhotoFrame photos={photos} time={currentTime} date={currentDate} temp={currentTemp} onClose={() => setScreensaverActive(false)} />
+        <PhotoFrame photos={photos} time={currentTime} date={currentDate} temp={currentTemp} plain={!!sleep.plainFrame} onClose={closeScreensaver} />
       )}
 
-      {sleeping && <SleepScreen onWake={() => setAwakeUntil(Date.now() + 5 * 60 * 1000)} />}
+      {sleeping && (
+        <SleepScreen
+          onWake={() => {
+            setAwakeUntil(Date.now() + 5 * 60 * 1000);
+            startShield();
+          }}
+        />
+      )}
+
+      {shield && (
+        <div
+          className="fixed inset-0 z-[49]"
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        />
+      )}
 
       {celebration && <Celebration data={celebration} onClose={closeCelebration} />}
 
@@ -894,7 +1015,16 @@ export default function FamilyWallPlanner() {
             onEdit={(task) => requireParent(() => setEditTask(task))}
           />
         )}
-        {activeTab === "calendar" && <CalendarTab events={events} weather={weather} />}
+        {activeTab === "calendar" && (
+          <CalendarTab
+            events={events}
+            weather={weather}
+            countdowns={today ? buildCountdowns(countdowns, today) : []}
+            parentMode={parentMode}
+            onAddCountdown={() => requireParent(() => setCountdownModal({}))}
+            onEditCountdown={(c) => requireParent(() => setCountdownModal({ countdown: c }))}
+          />
+        )}
         {activeTab === "rewards" && (
           <RewardsTab
             kids={kids}
@@ -907,11 +1037,12 @@ export default function FamilyWallPlanner() {
             onFulfill={(r) => requireParent(() => fulfill(r))}
             parentMode={parentMode}
             onEditReward={(r) => requireParent(() => setEditReward(r))}
+            today={today}
           />
         )}
         {activeTab === "meals" && <MealsTab meals={meals} today={today} onEditDay={(d) => requireParent(() => setEditMealDate(d))} onPlan={(m) => requireParent(() => setPlanMonth(m))} />}
         {activeTab === "shopping" && (
-          <ShoppingTab items={shopping} newItem={newShoppingItem} setNewItem={setNewShoppingItem} onAdd={handleAddShopping} onToggle={toggleShoppingItem} />
+          <ShoppingTab items={shopping} newItem={newShoppingItem} setNewItem={setNewShoppingItem} onAdd={handleAddShopping} onToggle={toggleShoppingItem} onEdit={setEditShopping} today={today} />
         )}
       </main>
 
@@ -949,6 +1080,23 @@ export default function FamilyWallPlanner() {
           onSave={(t, imageChanged) => handleEditTask(editTask, t, imageChanged)}
           onDelete={() => handleDeleteTask(editTask)}
           onClose={() => setEditTask(null)}
+        />
+      )}
+      {editShopping && (
+        <ShoppingModal
+          item={editShopping}
+          categories={shoppingCategories(shopping)}
+          onSave={(d) => handleEditShopping(editShopping, d)}
+          onDelete={() => handleDeleteShopping(editShopping)}
+          onClose={() => setEditShopping(null)}
+        />
+      )}
+      {countdownModal && (
+        <CountdownModal
+          countdown={countdownModal.countdown}
+          onSave={(c) => (countdownModal.countdown ? handleEditCountdown(countdownModal.countdown, c) : handleAddCountdown(c))}
+          onDelete={countdownModal.countdown ? () => handleDeleteCountdown(countdownModal.countdown as Countdown) : undefined}
+          onClose={() => setCountdownModal(null)}
         />
       )}
       {editMealDate && <MealEditor date={editMealDate} meals={meals} onSave={(d) => saveMealDays([d])} onClose={() => setEditMealDate(null)} />}

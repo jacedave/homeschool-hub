@@ -47,6 +47,18 @@ export default function SettingsModal({ value, onSave, onClose, onManageKids }: 
           </label>
         </div>
 
+        <button
+          type="button"
+          onClick={() => setS({ ...s, plainFrame: !s.plainFrame })}
+          className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-left text-sm font-bold ${s.plainFrame ? "bg-indigo-500 text-white" : "bg-sky-50 text-slate-600"}`}
+        >
+          <span>
+            Photo frame: plain background
+            <span className="block text-xs font-medium opacity-80">Use if the photo screen shows a stray bar. Photos that don&apos;t fill the screen get a plain dark background instead of a blurred copy.</span>
+          </span>
+          <span>{s.plainFrame ? "On" : "Off"}</span>
+        </button>
+
         <button type="submit" className="w-full rounded-xl bg-emerald-500 py-3 text-sm font-bold text-slate-950 active:scale-95">Save</button>
       </form>
     </div>
