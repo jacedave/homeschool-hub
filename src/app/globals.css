@@ -14,9 +14,13 @@ html, body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
 }
 
+/* The page itself can't be text-selected (it's a touch board), but typing fields must stay editable: iPad home-screen
+   apps will refuse to open the keyboard in a field that inherits "user-select: none". */
 input, select, textarea {
-  -webkit-user-select: text;
-  user-select: text;
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default;
+  touch-action: manipulation;
   font-size: 16px; /* prevents iOS zoom on focus */
 }
 

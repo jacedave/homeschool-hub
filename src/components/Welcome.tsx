@@ -93,7 +93,7 @@ export default function Welcome({ onSignedIn, onDemo }: { onSignedIn: () => void
             {back}
             <h2 className="flex items-center gap-2 text-xl font-bold text-slate-800"><KeyRound className="h-5 w-5 text-indigo-500" /> Enter the code</h2>
             <p className="text-sm text-slate-500">On a parent&apos;s phone or computer: Admin → Screens → Make a code.</p>
-            <input autoFocus value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} placeholder="ABC123" autoCapitalize="characters" autoComplete="off" className={`${field} text-center text-3xl font-extrabold tracking-[0.4em]`} />
+            <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} placeholder="ABC123" autoCapitalize="characters" autoComplete="off" className={`${field} text-center text-3xl font-extrabold tracking-[0.4em]`} />
             <input value={deviceName} onChange={(e) => setDeviceName(e.target.value)} placeholder="Name this screen (e.g., Kitchen iPad)" className={field} />
             <button type="submit" disabled={busy || code.length !== 6} className={primary}>{busy ? "Connecting…" : "Connect"}</button>
           </form>
@@ -103,7 +103,7 @@ export default function Welcome({ onSignedIn, onDemo }: { onSignedIn: () => void
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); submit("/api/auth/login", { email, password }); }}>
             {back}
             <h2 className="text-xl font-bold text-slate-800">Parent sign in</h2>
-            <input autoFocus type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" autoComplete="email" className={field} />
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" autoComplete="email" className={field} />
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" autoComplete="current-password" className={field} />
             <button type="submit" disabled={busy || !email || !password} className={primary}>{busy ? "Signing in…" : "Sign in"}</button>
           </form>
@@ -119,7 +119,7 @@ export default function Welcome({ onSignedIn, onDemo }: { onSignedIn: () => void
           >
             {back}
             <h2 className="text-xl font-bold text-slate-800">Create your family</h2>
-            <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name (e.g., Mom)" className={field} />
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name (e.g., Mom)" className={field} />
             <input value={familyName} onChange={(e) => setFamilyName(e.target.value)} placeholder="Family name (e.g., The Smiths)" className={field} />
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" autoComplete="email" className={field} />
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password (8+ characters)" autoComplete="new-password" className={field} />

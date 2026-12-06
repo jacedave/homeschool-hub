@@ -120,7 +120,7 @@ export default function AdminPage() {
         <form onSubmit={unlock} className={`${card} mx-auto mt-16 max-w-sm text-center`}>
           <p className="mb-1 text-lg font-bold">Parents only</p>
           <p className="mb-4 text-sm text-slate-500">Enter the family PIN to open the Admin page.</p>
-          <input value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} inputMode="numeric" type="password" autoFocus maxLength={8} className={`${input} w-full text-center text-xl tracking-widest`} />
+          <input value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} inputMode="numeric" type="password" maxLength={8} className={`${input} w-full text-center text-xl tracking-widest`} />
           {pinError && <p className="mt-2 text-sm font-semibold text-red-600">{pinError}</p>}
           <button className={`${btn} mt-4 w-full bg-indigo-500 text-white`}>Unlock</button>
           <a href="/" className="mt-3 block text-sm text-slate-500 underline">Back to the hub</a>
