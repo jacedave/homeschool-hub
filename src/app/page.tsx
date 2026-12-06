@@ -13,10 +13,15 @@ import {
   Unlock,
   CloudSun,
   Settings,
+  HandHelping,
+  ShieldCheck,
+  LogIn,
 } from "lucide-react";
 import Celebration from "@/components/Celebration";
 import TasksTab from "@/components/TasksTab";
 import RewardsTab from "@/components/RewardsTab";
+import GrabTab from "@/components/GrabTab";
+import Welcome from "@/components/Welcome";
 import { PhotoFrame, SleepScreen } from "@/components/Screensaver";
 import SettingsModal from "@/components/SettingsModal";
 import KidsManager from "@/components/KidsManager";
@@ -25,8 +30,18 @@ import MealsTab from "@/components/MealsTab";
 import CountdownModal, { NewCountdown } from "@/components/CountdownModal";
 import ShoppingModal, { ShoppingDetails } from "@/components/ShoppingModal";
 import { MealEditor, MealPlanner, MealDay } from "@/components/MealModals";
-import { NewReward, NewTask, ParentPinModal, PinModal, RewardModal, TaskModal } from "@/components/Modals";
-import { DEMO_CONTRIBUTIONS, DEMO_COUNTDOWNS, DEMO_KIDS, DEMO_MEALS, DEMO_REWARDS, DEMO_SHOPPING, DEMO_TASKS } from "@/lib/demoData";
+import { GRAB, NewReward, NewTask, ParentPinModal, RewardModal, TaskModal } from "@/components/Modals";
+import {
+  DEMO_CONTRIBUTIONS,
+  DEMO_COUNTDOWNS,
+  DEMO_KIDS,
+  DEMO_MEALS,
+  DEMO_PARENTS,
+  DEMO_PHOTOS,
+  DEMO_REWARDS,
+  DEMO_SHOPPING,
+  DEMO_TASKS,
+} from "@/lib/demoData";
 import { mealFor } from "@/lib/dates";
 import { buildCountdowns } from "@/lib/holidays";
 import { inSleepWindow, nextPriority, planTaskMove, poolTotal, remainingCost, todayIn, validateDeposit, type TaskPlacement } from "@/lib/rules";
@@ -36,7 +51,9 @@ import type {
   CelebrationData,
   Contribution,
   Countdown,
+  HubPayload,
   Kid,
+  Level,
   MealItem,
   Redemption,
   RewardItem,
@@ -49,55 +66,68 @@ import type {
 
 const NAV_TABS: { id: TabType; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "tasks", label: "Today", icon: CheckCircle2 },
+  { id: "grab", label: "Up for grabs", icon: HandHelping },
   { id: "calendar", label: "Calendar", icon: CalendarIcon },
   { id: "rewards", label: "Rewards", icon: Trophy },
   { id: "meals", label: "Meals", icon: Utensils },
   { id: "shopping", label: "Groceries", icon: ShoppingCart },
 ];
 
-/** How long the parent lock stays open after the PIN is entered (it re-extends with each parent action). */
-const PARENT_MS = 5 * 60 * 1000;
-
-/** Where the demo-screen lockout is remembered on this device. */
-const GUARD_KEY = "family_hub_pin_guard";
+/** loading: checking who this is. signedOut: show the welcome screen. live: a family's real data. demo: sample data. */
+type Status = "loading" | "signedOut" | "live" | "demo";
 
 const localDate = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+/** Puts an item back where it was in a list (used to undo a removal). */
+const reinsert = <T,>(list: T[], item: T, index: number) => {
+  const next = [...list];
+  next.splice(Math.min(index, next.length), 0, item);
+  return next;
+};
+
 export default function FamilyWallPlanner() {
+  const [status, setStatus] = useState<Status>("loading");
+  const isLiveMode = status === "live";
+  const statusRef = useRef<Status>("loading");
+  statusRef.current = status;
+
   const [activeTab, setActiveTab] = useState<TabType>("tasks");
-  const [pin, setPin] = useState("");
-  const [isLiveMode, setIsLiveMode] = useState(false);
-  const [showPinModal, setShowPinModal] = useState(false);
-  const [showAddTask, setShowAddTask] = useState(false);
+  const [level, setLevel] = useState<Level>("device");
+  const [serverParentUntil, setServerParentUntil] = useState<number | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
+  const [familyName, setFamilyName] = useState("");
+  const [pendingParent, setPendingParent] = useState<(() => void) | null>(null);
+
+  const [taskModal, setTaskModal] = useState<{ defaultTarget?: string } | null>(null);
   const [showAddReward, setShowAddReward] = useState(false);
   const [editTask, setEditTask] = useState<TaskItem | null>(null);
   const [editReward, setEditReward] = useState<RewardItem | null>(null);
-  const [parentUntil, setParentUntil] = useState(0);
-  const [guard, setGuard] = useState({ lockedUntil: 0 });
-  const [pendingParent, setPendingParent] = useState<(() => void) | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showKids, setShowKids] = useState(false);
-  const [redemptions, setRedemptions] = useState<Redemption[]>([]);
+  const [countdownModal, setCountdownModal] = useState<{ countdown?: Countdown } | null>(null);
+  const [editShopping, setEditShopping] = useState<ShoppingItem | null>(null);
+  const [editMealDate, setEditMealDate] = useState<string | null>(null);
+  const [planMonth, setPlanMonth] = useState<string | null>(null);
+
   const [timeZone, setTimeZone] = useState("");
   const [sleep, setSleep] = useState<SleepSettings>({ enabled: false, sleepAt: "21:00", wakeAt: "06:30" });
   const [awakeUntil, setAwakeUntil] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const [kids, setKids] = useState<Kid[]>(DEMO_KIDS);
-  const [tasks, setTasks] = useState<TaskItem[]>(DEMO_TASKS);
-  const [rewards, setRewards] = useState<RewardItem[]>(DEMO_REWARDS);
-  const [contributions, setContributions] = useState<Contribution[]>(DEMO_CONTRIBUTIONS);
-  const [countdowns, setCountdowns] = useState<Countdown[]>(DEMO_COUNTDOWNS);
-  const [countdownModal, setCountdownModal] = useState<{ countdown?: Countdown } | null>(null);
-  const [shield, setShield] = useState(false);
-  const [editShopping, setEditShopping] = useState<ShoppingItem | null>(null);
-  const [meals, setMeals] = useState<MealItem[]>(DEMO_MEALS);
-  const [shopping, setShopping] = useState<ShoppingItem[]>(DEMO_SHOPPING);
+  const [kids, setKids] = useState<Kid[]>([]);
+  const [parents, setParents] = useState<Kid[]>([]);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [rewards, setRewards] = useState<RewardItem[]>([]);
+  const [contributions, setContributions] = useState<Contribution[]>([]);
+  const [redemptions, setRedemptions] = useState<Redemption[]>([]);
+  const [countdowns, setCountdowns] = useState<Countdown[]>([]);
+  const [meals, setMeals] = useState<MealItem[]>([]);
+  const [shopping, setShopping] = useState<ShoppingItem[]>([]);
+  const [frame, setFrame] = useState<string[]>([]);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
-  const [photos, setPhotos] = useState<string[]>([]);
   const [weather, setWeather] = useState<WeatherData | null>(null);
   const [newShoppingItem, setNewShoppingItem] = useState("");
 
@@ -105,103 +135,123 @@ export default function FamilyWallPlanner() {
   const [notice, setNotice] = useState("");
 
   const [screensaverActive, setScreensaverActive] = useState(false);
+  const [shield, setShield] = useState(false);
   const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [currentTime, setCurrentTime] = useState("");
   const [currentDate, setCurrentDate] = useState("");
-  const [editMealDate, setEditMealDate] = useState<string | null>(null);
-  const [planMonth, setPlanMonth] = useState<string | null>(null);
   const [today, setToday] = useState("");
-
-  const pinRef = useRef("");
-  pinRef.current = pin;
-  const guardRef = useRef({ lockedUntil: 0 });
 
   // Optimistic-update bookkeeping: screens change instantly, saves run in order in the background.
   const seqRef = useRef(0); // bumps on every local change
   const pendingRef = useRef(0); // saves still in flight
   const queueRef = useRef<Promise<void>>(Promise.resolve());
-  const idMapRef = useRef<Record<string, string>>({}); // temporary id -> real Airtable id
+  const idMapRef = useRef<Record<string, string>>({}); // temporary id -> real id
   const resolveId = (id: string) => idMapRef.current[id] ?? id;
+
+  const people = [...kids, ...parents];
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
     setTimeout(() => setNotice(""), 8000);
   }, []);
 
-  /** POST to the hub API. Throws with the server's message on failure. */
-  const hubPost = useCallback(async (body: Record<string, unknown>) => {
-    const res = await fetch("/api/hub", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-family-pin": pinRef.current },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || "Something went wrong.");
-    return data as { id?: string; claimed?: boolean; contributionId?: string; redemptionId?: string; created?: Record<string, string> };
+  /** A cleared slate for when there's no family data to show. */
+  const clearData = useCallback(() => {
+    setKids([]);
+    setParents([]);
+    setTasks([]);
+    setRewards([]);
+    setContributions([]);
+    setRedemptions([]);
+    setCountdowns([]);
+    setMeals([]);
+    setShopping([]);
+    setFrame([]);
+    setEvents([]);
+    setWeather(null);
+    setLevel("device");
+    setServerParentUntil(null);
+    setSignedIn(false);
   }, []);
 
-  /** The saved PIN stopped working (for example it was changed), so go back to demo until it is entered again. */
-  const forgetSavedPin = useCallback(() => {
-    try {
-      localStorage.removeItem("family_hub_pin");
-    } catch {
-      // ignore
-    }
-    setPin("");
-    pinRef.current = "";
-    setParentUntil(0);
+  const enterDemo = () => {
     setKids(DEMO_KIDS);
+    setParents(DEMO_PARENTS);
     setTasks(DEMO_TASKS);
     setRewards(DEMO_REWARDS);
     setContributions(DEMO_CONTRIBUTIONS);
+    setRedemptions([]);
+    setCountdowns(DEMO_COUNTDOWNS);
     setMeals(DEMO_MEALS);
     setShopping(DEMO_SHOPPING);
-    setCountdowns(DEMO_COUNTDOWNS);
-    setRedemptions([]);
-    showNotice("The saved PIN no longer works. Tap the lock to enter it again.");
-  }, [showNotice]);
+    setFrame([]);
+    setEvents([
+      { id: "d1", title: "Homeschool Co-op", start: new Date().toISOString(), allDay: false },
+      { id: "d2", title: "Music Practice", start: new Date(Date.now() + 86400000).toISOString(), allDay: false },
+    ]);
+    setWeather(null);
+    setTimeZone("");
+    setStatus("demo");
+  };
 
-  const fetchAllData = useCallback(async (activePin: string) => {
+  /** Sends a change to the server. Throws with the server's message on failure. */
+  const hubPost = useCallback(
+    async (body: Record<string, unknown>) => {
+      const res = await fetch("/api/hub", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (res.status === 401 && data.reason === "signed-out") setStatus("signedOut");
+        throw new Error(data.error || "Something went wrong.");
+      }
+      return data as { id?: string; claimed?: boolean; contributionId?: string; redemptionId?: string; created?: Record<string, string> };
+    },
+    []
+  );
+
+  const fetchAllData = useCallback(async () => {
     const startSeq = seqRef.current;
     try {
-      const headers = { "x-family-pin": activePin };
-      const [hubRes, extRes] = await Promise.all([fetch("/api/hub", { headers }), fetch("/api/external", { headers })]);
+      const [hubRes, extRes] = await Promise.all([fetch("/api/hub"), fetch("/api/external")]);
 
       if (hubRes.ok) {
-        const hub = await hubRes.json();
-        setIsLiveMode(true);
-        if (hub.timeZone) setTimeZone(hub.timeZone);
-        // Don't let a sync that started before (or during) a local change overwrite it with stale data.
+        const hub = (await hubRes.json()) as HubPayload;
+        setStatus((s) => (s === "demo" ? s : "live"));
+        setTimeZone(hub.timeZone);
+        setFamilyName(hub.familyName);
+        setLevel(hub.level);
+        setServerParentUntil(hub.parentUntil);
+        setSignedIn(hub.signedIn);
+        // Don't let a refresh that started before (or during) a local change overwrite it with stale data.
         if (seqRef.current === startSeq && pendingRef.current === 0) {
-          if (hub.kids?.length) setKids(hub.kids);
-          if (hub.tasks) setTasks(hub.tasks);
-          if (hub.rewards) setRewards(hub.rewards);
-          if (hub.contributions) setContributions(hub.contributions);
-          if (hub.meals?.length) setMeals(hub.meals);
-          if (hub.shopping) setShopping(hub.shopping);
-          if (hub.countdowns) setCountdowns(hub.countdowns);
-          if (hub.redemptions) setRedemptions(hub.redemptions);
+          setKids(hub.kids);
+          setParents(hub.parents);
+          setTasks(hub.tasks);
+          setRewards(hub.rewards);
+          setContributions(hub.contributions);
+          setRedemptions(hub.redemptions);
+          setMeals(hub.meals);
+          setShopping(hub.shopping);
+          setCountdowns(hub.countdowns);
+          setFrame(hub.frame);
         }
       } else if (hubRes.status === 401) {
-        // Only a rejected PIN means demo mode. A temporary server or Airtable error must not
-        // switch to demo mode, or later taps would silently stop saving.
-        setIsLiveMode(false);
-        const body = await hubRes.json().catch(() => ({}));
-        // The saved PIN is out of date: stop sending it (wrong tries are counted against this network).
-        if (body.reason === "wrong-pin" && activePin) forgetSavedPin();
+        if (statusRef.current !== "demo") {
+          clearData();
+          setStatus("signedOut");
+        }
       }
 
-      if (extRes.ok) {
+      if (extRes.ok && hubRes.ok) {
         const ext = await extRes.json();
-        if (ext.weather) setWeather(ext.weather);
-        if (ext.events) setEvents(ext.events);
-        if (ext.photos?.length) setPhotos(ext.photos);
+        setWeather(ext.weather ?? null);
+        setEvents(ext.events ?? []);
       }
     } catch (err) {
       console.error("Sync error:", err);
+      setStatus((s) => (s === "loading" ? "signedOut" : s));
     }
-  }, [forgetSavedPin]);
+  }, [clearData]);
 
   // Opened from the iPad home screen? Then there is no browser toolbar, so drop the extra bottom spacing.
   useEffect(() => {
@@ -212,23 +262,16 @@ export default function FamilyWallPlanner() {
   }, []);
 
   useEffect(() => {
-    const savedPin = localStorage.getItem("family_hub_pin") || "";
-    setPin(savedPin);
-    pinRef.current = savedPin;
     try {
       const saved = localStorage.getItem("family_hub_sleep");
       if (saved) setSleep(JSON.parse(saved));
-      const g = localStorage.getItem(GUARD_KEY);
-      if (g) {
-        const parsed = JSON.parse(g);
-        guardRef.current = parsed;
-        setGuard(parsed);
-      }
     } catch {
       // ignore corrupt or unavailable storage
     }
-    fetchAllData(savedPin);
-    const syncTimer = setInterval(() => fetchAllData(pinRef.current), 60000);
+    fetchAllData();
+    const syncTimer = setInterval(() => {
+      if (statusRef.current === "live") fetchAllData();
+    }, 60000);
     return () => clearInterval(syncTimer);
   }, [fetchAllData]);
 
@@ -251,11 +294,11 @@ export default function FamilyWallPlanner() {
   useEffect(() => {
     if (!today) return;
     if (lastDayRef.current && lastDayRef.current !== today) {
-      if (isLiveMode) fetchAllData(pinRef.current);
-      else setTasks((prev) => prev.map((t) => (t.repeat !== "none" ? { ...t, completed: false } : t)));
+      if (isLiveMode) fetchAllData();
+      else if (status === "demo") setTasks((prev) => prev.map((t) => (t.repeat !== "none" ? { ...t, completed: false } : t)));
     }
     lastDayRef.current = today;
-  }, [today, isLiveMode, fetchAllData]);
+  }, [today, isLiveMode, status, fetchAllData]);
 
   const screensaverRef = useRef(false);
   useEffect(() => {
@@ -292,76 +335,62 @@ export default function FamilyWallPlanner() {
     };
   }, [resetIdleTimer]);
 
-  /* ---------------- Parent lock ---------------- */
+  /* ---------------- Parent mode ---------------- */
 
   // In demo mode there is nothing to protect, so everything stays open.
-  const parentMode = !isLiveMode || nowMs < parentUntil;
+  const parentMode = !isLiveMode || level === "parent";
 
-  /** Runs `fn` now if a parent has unlocked the app, otherwise asks for the family PIN first. */
+  /** Runs `fn` now if a parent is unlocked, otherwise asks for the family PIN first. */
   const requireParent = (fn: () => void) => {
-    if (!isLiveMode) return fn();
-    if (Date.now() < parentUntil) {
-      setParentUntil(Date.now() + PARENT_MS);
-      return fn();
-    }
+    if (parentMode) return fn();
     setPendingParent(() => fn);
   };
 
-  /* Demo-screen PIN lockout. The server counts the wrong tries and enforces the lockout; this copy
-     just remembers it on the device so the screen can say so right away. */
-  const saveGuard = (g: { lockedUntil: number }) => {
-    guardRef.current = g;
-    setGuard(g);
+  /** Checks the PIN with the server. Returns null when it's right, or a message to show. */
+  const unlockWithPin = async (pin: string): Promise<string | null> => {
     try {
-      localStorage.setItem(GUARD_KEY, JSON.stringify(g));
-    } catch {
-      // storage unavailable: the server still enforces the lockout
-    }
-  };
-
-  /** Checks a PIN typed on the demo screen with the server. Three wrong tries lock it out for a while. */
-  const connectWithPin = async (value: string): Promise<{ status: "ok" | "wrong" | "locked" | "error"; triesLeft?: number }> => {
-    if (guardRef.current.lockedUntil > Date.now()) return { status: "locked" };
-    try {
-      const res = await fetch("/api/unlock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: value }) });
+      const res = await fetch("/api/parent/unlock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        try {
-          localStorage.setItem("family_hub_pin", value);
-        } catch {
-          // ignore
-        }
-        saveGuard({ lockedUntil: 0 });
-        setPin(value);
-        pinRef.current = value;
-        fetchAllData(value);
-        return { status: "ok" };
-      }
-      if (res.status === 429) {
-        saveGuard({ lockedUntil: Date.now() + (Number(data.minutes) || 15) * 60000 });
-        return { status: "locked" };
-      }
-      if (res.status === 401) return { status: "wrong", triesLeft: data.triesLeft };
-      return { status: "error" };
+      if (!res.ok) return data.error || "That PIN isn't right.";
+      setLevel("parent");
+      setServerParentUntil(typeof data.parentUntil === "number" ? data.parentUntil : null);
+      const fn = pendingParent;
+      setPendingParent(null);
+      fetchAllData(); // picks up anything only parents can see
+      fn?.();
+      return null;
     } catch {
-      return { status: "error" };
+      return "Couldn't reach the server. Try again.";
     }
   };
 
-  /** Parent unlock: just checks the PIN already on this device. There is no try limit. */
-  const unlockParent = (entered: string) => {
-    if (!pinRef.current || entered !== pinRef.current) return false;
-    setParentUntil(Date.now() + PARENT_MS);
-    const fn = pendingParent;
-    setPendingParent(null);
-    fn?.();
-    return true;
-  };
+  const lockParent = useCallback(async () => {
+    setLevel("device");
+    setServerParentUntil(null);
+    await fetch("/api/parent/lock", { method: "POST" }).catch(() => {});
+    fetchAllData();
+  }, [fetchAllData]);
+
+  // Parent mode on a shared screen ends by itself; the server notices on the next refresh, and this keeps the screen in step.
+  useEffect(() => {
+    if (isLiveMode && level === "parent" && !signedIn && serverParentUntil && nowMs > serverParentUntil) {
+      setLevel("device");
+      setServerParentUntil(null);
+      fetchAllData();
+    }
+  }, [nowMs, isLiveMode, level, signedIn, serverParentUntil, fetchAllData]);
 
   // Lock again whenever the photo frame or sleep screen takes over.
   useEffect(() => {
-    if (screensaverActive) setParentUntil(0);
-  }, [screensaverActive]);
+    if (screensaverActive && isLiveMode && level === "parent" && !signedIn) lockParent();
+  }, [screensaverActive, isLiveMode, level, signedIn, lockParent]);
+
+  const signOut = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    setShowSettings(false);
+    clearData();
+    setStatus("signedOut");
+  };
 
   const closeCelebration = useCallback(() => setCelebration(null), []);
   const celebrate = (data: CelebrationData) => {
@@ -388,7 +417,7 @@ export default function FamilyWallPlanner() {
         showNotice(`${opts.error} ${e instanceof Error && e.message ? e.message : ""}`.trim());
       } finally {
         pendingRef.current--;
-        if (pendingRef.current === 0) fetchAllData(pinRef.current); // quietly swap temporary ids for real ones
+        if (pendingRef.current === 0 && statusRef.current === "live") fetchAllData(); // quietly swap temporary ids for real ones
       }
     });
   };
@@ -397,14 +426,21 @@ export default function FamilyWallPlanner() {
 
   const toggleTask = (task: TaskItem) => {
     const completed = !task.completed;
-    const delta = completed ? task.points : -task.points;
+    // For an up-for-grabs chore, the person who did it is the one who gets (or loses) the stars.
+    const personId = task.grab ? task.completedById ?? "" : task.assigneeId;
+    const person = people.find((p) => p.id === personId);
+    const earns = person?.kind === "parent" || !person ? 0 : task.points;
+    const delta = completed ? earns : -earns;
     const date = today || localDate();
     const prevDate = task.lastCompletedDate;
+    const prevBy = task.completedById;
 
-    setTasks((p) => p.map((t) => (t.id === task.id ? { ...t, completed, lastCompletedDate: completed ? date : undefined } : t)));
-    setKids((p) => p.map((k) => (k.id === task.assigneeId ? { ...k, stars: k.stars + delta } : k)));
+    setTasks((p) =>
+      p.map((t) => (t.id === task.id ? { ...t, completed, completedById: completed ? personId || undefined : undefined, lastCompletedDate: completed ? date : undefined } : t))
+    );
+    if (earns) setKids((p) => p.map((k) => (k.id === personId ? { ...k, stars: k.stars + delta } : k)));
 
-    if (completed) {
+    if (completed && person?.kind !== "parent") {
       celebrate({ name: task.assignee, headline: "Awesome job!", title: task.title, points: task.points, icon: task.icon || "⭐", imageUrl: task.imageUrl });
     }
     if (!isLiveMode) return;
@@ -412,70 +448,114 @@ export default function FamilyWallPlanner() {
     save(() => hubPost({ action: "completeTask", taskId: resolveId(task.id), completed }), {
       error: "Couldn't save that change.",
       revert: () => {
-        setTasks((p) => p.map((t) => (t.id === task.id ? { ...t, completed: !completed, lastCompletedDate: prevDate } : t)));
-        setKids((p) => p.map((k) => (k.id === task.assigneeId ? { ...k, stars: k.stars - delta } : k)));
+        setTasks((p) => p.map((t) => (t.id === task.id ? { ...t, completed: !completed, completedById: prevBy, lastCompletedDate: prevDate } : t)));
+        if (earns) setKids((p) => p.map((k) => (k.id === personId ? { ...k, stars: k.stars - delta } : k)));
         if (completed) setCelebration(null);
       },
     });
   };
 
-  /** Moves a task within a kid's list or to another kid. Press-and-hold a task to use it. */
+  /** Someone picks an up-for-grabs chore: it's theirs and it's done. */
+  const claimChore = (task: TaskItem, personId: string) => {
+    const person = people.find((p) => p.id === personId);
+    if (!person || task.completed) return;
+    const earns = person.kind === "kid" ? task.points : 0;
+    const date = today || localDate();
+    setTasks((p) => p.map((t) => (t.id === task.id ? { ...t, completed: true, completedById: personId, lastCompletedDate: date } : t)));
+    if (earns) setKids((p) => p.map((k) => (k.id === personId ? { ...k, stars: k.stars + earns } : k)));
+    celebrate({ name: person.name, headline: "Great job!", title: task.title, points: earns || undefined, icon: task.icon || "⭐", imageUrl: task.imageUrl });
+    if (!isLiveMode) return;
+
+    save(() => hubPost({ action: "claimChore", taskId: resolveId(task.id), kidId: resolveId(personId) }), {
+      error: "Couldn't save that chore.",
+      revert: () => {
+        setTasks((p) => p.map((t) => (t.id === task.id ? task : t)));
+        if (earns) setKids((p) => p.map((k) => (k.id === personId ? { ...k, stars: k.stars - earns } : k)));
+        setCelebration(null);
+      },
+    });
+  };
+
+  /** Moves a task within a person's list or to another kid. Press-and-hold a task to use it. */
   const placeTask = (task: TaskItem, toKidId: string, where: TaskPlacement) => {
     const moves = planTaskMove(tasks, task.id, toKidId, where);
     if (!moves.length) return;
     const byId = new Map(moves.map((m) => [m.id, m]));
     const before = new Map(tasks.filter((t) => byId.has(t.id)).map((t) => [t.id, { priority: t.priority, assigneeId: t.assigneeId, assignee: t.assignee }]));
-    const toKidName = kids.find((k) => k.id === toKidId)?.name ?? "";
+    const toName = people.find((k) => k.id === toKidId)?.name ?? "";
 
     setTasks((p) =>
       p.map((t) => {
         const m = byId.get(t.id);
         if (!m) return t;
-        return { ...t, priority: m.priority, ...(m.assigneeId ? { assigneeId: m.assigneeId, assignee: toKidName } : {}) };
+        return { ...t, priority: m.priority, ...(m.assigneeId ? { assigneeId: m.assigneeId, assignee: toName } : {}) };
       })
     );
-    if (toKidId !== task.assigneeId) showNotice(`${task.title} moved to ${toKidName}.`);
+    if (toKidId !== task.assigneeId) showNotice(`${task.title} moved to ${toName}.`);
     if (!isLiveMode) return;
 
-    save(() => hubPost({ action: "reorderTasks", items: moves.map((m) => ({ ...m, id: resolveId(m.id), ...(m.assigneeId ? { assigneeId: resolveId(m.assigneeId) } : {}) })) }), {
-      error: "Couldn't move that task.",
-      revert: () => setTasks((p) => p.map((t) => (before.has(t.id) ? { ...t, ...before.get(t.id)! } : t))),
-    });
+    save(
+      () => hubPost({ action: "reorderTasks", items: moves.map((m) => ({ id: resolveId(m.id), priority: m.priority, ...(m.assigneeId ? { memberId: resolveId(m.assigneeId) } : {}) })) }),
+      {
+        error: "Couldn't move that task.",
+        revert: () => setTasks((p) => p.map((t) => (before.has(t.id) ? { ...t, ...before.get(t.id)! } : t))),
+      }
+    );
   };
 
-  /** Adds the task for each chosen child (one copy per child). */
-  const handleAddTask = (t: NewTask, assigneeIds: string[]) => {
-    setShowAddTask(false);
-    const named = assigneeIds.map((id) => ({ id, name: kids.find((k) => k.id === id)?.name ?? "" }));
-    named.forEach((who, i) => addTaskFor({ ...t, assigneeId: who.id, assignee: who.name }, i));
-    if (named.length > 1) showNotice(`Added "${t.title}" for ${named.map((n) => n.name).join(", ")}.`);
+  /** Adds the task for each chosen person (one copy each), or once for "up for grabs". */
+  const handleAddTask = (t: NewTask, targets: string[]) => {
+    setTaskModal(null);
+    targets.forEach((target, i) => addTaskFor(t, target === GRAB ? null : people.find((p) => p.id === target) ?? null, i));
+    const names = targets.map((x) => (x === GRAB ? "everyone" : people.find((p) => p.id === x)?.name ?? "")).filter(Boolean);
+    if (targets.length > 1) showNotice(`Added "${t.title}" for ${names.join(", ")}.`);
   };
 
-  const addTaskFor = (t: NewTask, copyIndex: number) => {
+  const addTaskFor = (t: NewTask, person: Kid | null, copyIndex: number) => {
     const tempId = (isLiveMode ? "tmp-" : "demo-") + Date.now() + "-" + copyIndex;
-    // New tasks go to the bottom of that kid's list, both now and after the next sync.
-    const priority = nextPriority(tasks, t.assigneeId);
-    setTasks((p) => [...p, { ...t, id: tempId, completed: false, dueToday: true, priority }]);
+    const ownerId = person?.id ?? "";
+    // New tasks go to the bottom of that person's list, both now and after the next sync.
+    const priority = nextPriority(tasks, ownerId);
+    const earns = !person || person.kind === "kid";
+    setTasks((p) => [
+      ...p,
+      {
+        id: tempId,
+        title: t.title,
+        assigneeId: ownerId,
+        assignee: person?.name ?? "",
+        grab: person ? undefined : true,
+        category: t.category,
+        points: earns ? t.points : 0,
+        completed: false,
+        repeat: t.repeat,
+        repeatDays: t.repeatDays,
+        imageUrl: t.imageUrl,
+        icon: t.icon,
+        dueDate: t.dueDate,
+        isPrivate: person?.kind === "parent" ? t.isPrivate : undefined,
+        dueToday: !(t.dueDate && t.dueDate > (today || localDate())),
+        priority,
+      },
+    ]);
     if (!isLiveMode) return;
 
     save(
       () =>
         hubPost({
-          action: "create",
-          table: "Tasks",
-          fields: {
-            Title: t.title,
-            AssigneeId: resolveId(t.assigneeId),
-            Assignee: t.assignee,
-            Category: t.category,
-            Points: t.points,
-            Completed: false,
-            Priority: priority,
-            Repeat: t.repeat.charAt(0).toUpperCase() + t.repeat.slice(1),
-            RepeatDays: t.repeatDays.join(","),
-            ...(t.imageUrl ? { Image: [{ url: t.imageUrl }] } : {}),
-            ...(t.icon ? { Icon: t.icon } : {}),
-          },
+          action: "createTask",
+          title: t.title,
+          memberId: person ? resolveId(person.id) : undefined,
+          grab: !person,
+          category: t.category,
+          points: t.points,
+          repeat: t.repeat,
+          repeatDays: t.repeatDays,
+          icon: t.icon,
+          imageUrl: t.imageUrl,
+          dueDate: t.dueDate,
+          isPrivate: t.isPrivate,
+          priority,
         }),
       {
         error: "Couldn't add the task.",
@@ -485,32 +565,56 @@ export default function FamilyWallPlanner() {
     );
   };
 
-  const handleEditTask = (task: TaskItem, t: NewTask, imageChanged: boolean) => {
+  const handleEditTask = (task: TaskItem, t: NewTask, imageChanged: boolean, target: string) => {
     setEditTask(null);
-    const assigneeChanged = t.assigneeId !== task.assigneeId;
+    const grab = target === GRAB;
+    const person = grab ? null : people.find((p) => p.id === target) ?? null;
+    const ownerId = person?.id ?? "";
+    const ownerChanged = ownerId !== task.assigneeId;
     // Giving a task to someone else puts it at the bottom of their list.
-    const priority = assigneeChanged ? nextPriority(tasks, t.assigneeId) : task.priority;
-    setTasks((p) => p.map((x) => (x.id === task.id ? { ...x, ...t, priority } : x)));
+    const priority = ownerChanged ? nextPriority(tasks, ownerId) : task.priority;
+    const earns = !person || person.kind === "kid";
+    setTasks((p) =>
+      p.map((x) =>
+        x.id === task.id
+          ? {
+              ...x,
+              title: t.title,
+              assigneeId: ownerId,
+              assignee: person?.name ?? "",
+              grab: grab || undefined,
+              category: t.category,
+              points: earns ? t.points : 0,
+              repeat: t.repeat,
+              repeatDays: t.repeatDays,
+              icon: t.icon,
+              imageUrl: imageChanged ? t.imageUrl : x.imageUrl,
+              dueDate: t.dueDate,
+              isPrivate: person?.kind === "parent" ? t.isPrivate : undefined,
+              priority,
+            }
+          : x
+      )
+    );
     if (!isLiveMode) return;
 
     save(
       () =>
         hubPost({
-          action: "update",
-          table: "Tasks",
-          recordId: resolveId(task.id),
-          fields: {
-            Title: t.title,
-            AssigneeId: resolveId(t.assigneeId),
-            Assignee: t.assignee,
-            Category: t.category,
-            Points: t.points,
-            Repeat: t.repeat.charAt(0).toUpperCase() + t.repeat.slice(1),
-            RepeatDays: t.repeatDays.join(","),
-            Icon: t.icon ?? "",
-            ...(assigneeChanged ? { Priority: priority } : {}),
-            ...(imageChanged ? { Image: t.imageUrl ? [{ url: t.imageUrl }] : [] } : {}),
-          },
+          action: "updateTask",
+          id: resolveId(task.id),
+          title: t.title,
+          grab,
+          memberId: person ? resolveId(person.id) : null,
+          category: t.category,
+          points: t.points,
+          repeat: t.repeat,
+          repeatDays: t.repeatDays,
+          icon: t.icon ?? null,
+          dueDate: t.dueDate ?? null,
+          isPrivate: t.isPrivate ?? false,
+          ...(ownerChanged ? { priority } : {}),
+          ...(imageChanged ? { imageUrl: t.imageUrl ?? null } : {}),
         }),
       { error: "Couldn't save the task.", revert: () => setTasks((p) => p.map((x) => (x.id === task.id ? task : x))) }
     );
@@ -521,14 +625,9 @@ export default function FamilyWallPlanner() {
     const index = tasks.findIndex((x) => x.id === task.id);
     setTasks((p) => p.filter((x) => x.id !== task.id));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "delete", table: "Tasks", recordId: resolveId(task.id) }), {
+    save(() => hubPost({ action: "deleteTask", id: resolveId(task.id) }), {
       error: "Couldn't delete the task.",
-      revert: () =>
-        setTasks((p) => {
-          const next = [...p];
-          next.splice(Math.min(index, next.length), 0, task);
-          return next;
-        }),
+      revert: () => setTasks((p) => reinsert(p, task, index)),
     });
   };
 
@@ -540,19 +639,11 @@ export default function FamilyWallPlanner() {
     setRewards((p) => [...p, { ...r, id: tempId }]);
     if (!isLiveMode) return;
 
-    save(
-      () =>
-        hubPost({
-          action: "create",
-          table: "Rewards",
-          fields: { Title: r.title, Cost: r.cost, Icon: r.icon, Combinable: r.combinable, ...(r.imageUrl ? { Image: [{ url: r.imageUrl }] } : {}) },
-        }),
-      {
-        error: "Couldn't add the reward.",
-        onDone: (res) => res.id && (idMapRef.current[tempId] = res.id),
-        revert: () => setRewards((p) => p.filter((x) => x.id !== tempId)),
-      }
-    );
+    save(() => hubPost({ action: "createReward", title: r.title, cost: r.cost, icon: r.icon, combinable: r.combinable, imageUrl: r.imageUrl }), {
+      error: "Couldn't add the reward.",
+      onDone: (res) => res.id && (idMapRef.current[tempId] = res.id),
+      revert: () => setRewards((p) => p.filter((x) => x.id !== tempId)),
+    });
   };
 
   /** Stars already saved toward a reward: everyone's together for shared ones, the biggest single jar for solo ones. */
@@ -571,22 +662,19 @@ export default function FamilyWallPlanner() {
       return showNotice(`${savedToward(reward, r.combinable)} stars are already saved toward this. Take some back before lowering the cost.`);
     }
     setEditReward(null);
-    setRewards((p) => p.map((x) => (x.id === reward.id ? { ...x, ...r } : x)));
+    setRewards((p) => p.map((x) => (x.id === reward.id ? { ...x, ...r, imageUrl: imageChanged ? r.imageUrl : x.imageUrl } : x)));
     if (!isLiveMode) return;
 
     save(
       () =>
         hubPost({
-          action: "update",
-          table: "Rewards",
-          recordId: resolveId(reward.id),
-          fields: {
-            Title: r.title,
-            Cost: r.cost,
-            Icon: r.icon,
-            Combinable: r.combinable,
-            ...(imageChanged ? { Image: r.imageUrl ? [{ url: r.imageUrl }] : [] } : {}),
-          },
+          action: "updateReward",
+          id: resolveId(reward.id),
+          title: r.title,
+          cost: r.cost,
+          icon: r.icon,
+          combinable: r.combinable,
+          ...(imageChanged ? { imageUrl: r.imageUrl ?? null } : {}),
         }),
       { error: "Couldn't save the reward.", revert: () => setRewards((p) => p.map((x) => (x.id === reward.id ? reward : x))) }
     );
@@ -600,14 +688,9 @@ export default function FamilyWallPlanner() {
     const index = rewards.findIndex((x) => x.id === reward.id);
     setRewards((p) => p.filter((x) => x.id !== reward.id));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "delete", table: "Rewards", recordId: resolveId(reward.id) }), {
+    save(() => hubPost({ action: "deleteReward", id: resolveId(reward.id) }), {
       error: "Couldn't delete the reward.",
-      revert: () =>
-        setRewards((p) => {
-          const next = [...p];
-          next.splice(Math.min(index, next.length), 0, reward);
-          return next;
-        }),
+      revert: () => setRewards((p) => reinsert(p, reward, index)),
     });
   };
 
@@ -673,7 +756,7 @@ export default function FamilyWallPlanner() {
     const given = today || localDate();
     setRedemptions((p) => p.map((x) => (x.id === r.id ? { ...x, fulfilled: true, fulfilledDate: given } : x)));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "update", table: "Redemptions", recordId: resolveId(r.id), fields: { Fulfilled: true, FulfilledDate: given } }), {
+    save(() => hubPost({ action: "fulfill", redemptionId: resolveId(r.id) }), {
       error: "Couldn't save that change.",
       revert: () => setRedemptions((p) => p.map((x) => (x.id === r.id ? { ...x, fulfilled: false, fulfilledDate: undefined } : x))),
     });
@@ -694,44 +777,32 @@ export default function FamilyWallPlanner() {
 
   /* ---------------- Family members ---------------- */
 
-  const addKid = async (k: { name: string; color: string; photo?: string }) => {
+  const addMember = async (k: { name: string; color: string; photo?: string; kind: "kid" | "parent" }) => {
     const tempId = (isLiveMode ? "tmp-k" : "demo-k") + Date.now();
-    setKids((p) => [...p, { id: tempId, name: k.name, color: k.color, photo: k.photo, stars: 0 }]);
+    const person: Kid = { id: tempId, name: k.name, color: k.color, photo: k.photo, stars: 0, kind: k.kind };
+    const setList = k.kind === "parent" ? setParents : setKids;
+    setList((p) => [...p, person]);
     if (!isLiveMode) return;
-    save(
-      () =>
-        hubPost({
-          action: "create",
-          table: "Kids",
-          fields: { Name: k.name, Color: k.color, Stars: 0, Order: kids.length + 1, ...(k.photo ? { Photo: k.photo } : {}) },
-        }),
-      {
-        error: "Couldn't add that person.",
-        onDone: (r) => r.id && (idMapRef.current[tempId] = r.id),
-        revert: () => setKids((p) => p.filter((x) => x.id !== tempId)),
-      }
-    );
-  };
-
-  const setKidPhoto = async (kid: Kid, photo: string) => {
-    const prev = kid.photo;
-    setKids((p) => p.map((k) => (k.id === kid.id ? { ...k, photo } : k)));
-    if (!isLiveMode) return;
-    save(() => hubPost({ action: "update", table: "Kids", recordId: resolveId(kid.id), fields: { Photo: photo } }), {
-      error: "Couldn't save that photo.",
-      revert: () => setKids((p) => p.map((k) => (k.id === kid.id ? { ...k, photo: prev } : k))),
+    save(() => hubPost({ action: "addMember", name: k.name, color: k.color, photo: k.photo, kind: k.kind }), {
+      error: "Couldn't add that person.",
+      onDone: (r) => r.id && (idMapRef.current[tempId] = r.id),
+      revert: () => setList((p) => p.filter((x) => x.id !== tempId)),
     });
   };
 
-  const setKidColor = async (kid: Kid, color: string) => {
-    const prev = kid.color;
-    setKids((p) => p.map((k) => (k.id === kid.id ? { ...k, color } : k)));
+  const patchMember = (kid: Kid, patch: Partial<Kid>, fields: Record<string, unknown>, error: string) => {
+    const setList = kid.kind === "parent" ? setParents : setKids;
+    const before = { photo: kid.photo, color: kid.color };
+    setList((p) => p.map((k) => (k.id === kid.id ? { ...k, ...patch } : k)));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "update", table: "Kids", recordId: resolveId(kid.id), fields: { Color: color } }), {
-      error: "Couldn't save that color.",
-      revert: () => setKids((p) => p.map((k) => (k.id === kid.id ? { ...k, color: prev } : k))),
+    save(() => hubPost({ action: "updateMember", id: resolveId(kid.id), ...fields }), {
+      error,
+      revert: () => setList((p) => p.map((k) => (k.id === kid.id ? { ...k, ...before } : k))),
     });
   };
+
+  const setKidPhoto = async (kid: Kid, photo: string) => patchMember(kid, { photo }, { photo }, "Couldn't save that photo.");
+  const setKidColor = async (kid: Kid, color: string) => patchMember(kid, { color }, { color }, "Couldn't save that color.");
 
   const moveKid = async (kid: Kid, dir: -1 | 1) => {
     const i = kids.findIndex((k) => k.id === kid.id);
@@ -749,25 +820,21 @@ export default function FamilyWallPlanner() {
     const nextOrder = swap(kids, kid.id, otherId);
     setKids(nextOrder);
     if (!isLiveMode) return;
-    // Write the full order so every kid has an Order value.
-    save(() => Promise.all(nextOrder.map((k, n) => hubPost({ action: "update", table: "Kids", recordId: resolveId(k.id), fields: { Order: n + 1 } }))), {
+    save(() => hubPost({ action: "reorderMembers", ids: nextOrder.map((k) => resolveId(k.id)) }), {
       error: "Couldn't save the new order.",
       revert: () => setKids((p) => swap(p, kid.id, otherId)),
     });
   };
 
-  const removeKid = async (kid: Kid) => {
-    const index = kids.findIndex((k) => k.id === kid.id);
-    setKids((p) => p.filter((k) => k.id !== kid.id));
+  const removeMember = async (kid: Kid) => {
+    const list = kid.kind === "parent" ? parents : kids;
+    const setList = kid.kind === "parent" ? setParents : setKids;
+    const index = list.findIndex((k) => k.id === kid.id);
+    setList((p) => p.filter((k) => k.id !== kid.id));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "delete", table: "Kids", recordId: resolveId(kid.id) }), {
+    save(() => hubPost({ action: "removeMember", id: resolveId(kid.id) }), {
       error: "Couldn't remove that person.",
-      revert: () =>
-        setKids((p) => {
-          const next = [...p];
-          next.splice(Math.min(index, next.length), 0, kid);
-          return next;
-        }),
+      revert: () => setList((p) => reinsert(p, kid, index)),
     });
   };
 
@@ -798,21 +865,11 @@ export default function FamilyWallPlanner() {
     ]);
     if (!isLiveMode) return;
 
-    save(
-      () =>
-        hubPost({
-          action: "saveMeals",
-          items: items.map((i) => {
-            const old = previous.find((m) => m.date === i.date);
-            return { ...i, id: old ? resolveId(old.id) : undefined };
-          }),
-        }),
-      {
-        error: "Couldn't save the meals.",
-        onDone: (r) => Object.entries(r.created || {}).forEach(([date, id]) => (idMapRef.current[idPrefix + date] = id)),
-        revert: () => setMeals((p) => [...p.filter((m) => !affected(m)), ...previous]),
-      }
-    );
+    save(() => hubPost({ action: "saveMeals", items: items.map((i) => ({ date: i.date, breakfast: i.breakfast, lunch: i.lunch, dinner: i.dinner })) }), {
+      error: "Couldn't save the meals.",
+      onDone: (r) => Object.entries(r.created || {}).forEach(([date, id]) => (idMapRef.current[idPrefix + date] = id)),
+      revert: () => setMeals((p) => [...p.filter((m) => !affected(m)), ...previous]),
+    });
   };
 
   /* ---------------- Countdown dates ---------------- */
@@ -822,7 +879,7 @@ export default function FamilyWallPlanner() {
     const tempId = (isLiveMode ? "tmp-cd" : "demo-cd") + Date.now();
     setCountdowns((p) => [...p, { ...c, id: tempId }]);
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "create", table: "Countdowns", fields: { Name: c.name, Date: c.date, Repeats: c.yearly, Icon: c.icon } }), {
+    save(() => hubPost({ action: "createCountdown", name: c.name, date: c.date, yearly: c.yearly, icon: c.icon }), {
       error: "Couldn't add that date.",
       onDone: (r) => r.id && (idMapRef.current[tempId] = r.id),
       revert: () => setCountdowns((p) => p.filter((x) => x.id !== tempId)),
@@ -833,7 +890,7 @@ export default function FamilyWallPlanner() {
     setCountdownModal(null);
     setCountdowns((p) => p.map((x) => (x.id === cd.id ? { ...x, ...c } : x)));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "update", table: "Countdowns", recordId: resolveId(cd.id), fields: { Name: c.name, Date: c.date, Repeats: c.yearly, Icon: c.icon } }), {
+    save(() => hubPost({ action: "updateCountdown", id: resolveId(cd.id), name: c.name, date: c.date, yearly: c.yearly, icon: c.icon }), {
       error: "Couldn't save that date.",
       revert: () => setCountdowns((p) => p.map((x) => (x.id === cd.id ? cd : x))),
     });
@@ -844,14 +901,9 @@ export default function FamilyWallPlanner() {
     const index = countdowns.findIndex((x) => x.id === cd.id);
     setCountdowns((p) => p.filter((x) => x.id !== cd.id));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "delete", table: "Countdowns", recordId: resolveId(cd.id) }), {
+    save(() => hubPost({ action: "deleteCountdown", id: resolveId(cd.id) }), {
       error: "Couldn't delete that date.",
-      revert: () =>
-        setCountdowns((p) => {
-          const next = [...p];
-          next.splice(Math.min(index, next.length), 0, cd);
-          return next;
-        }),
+      revert: () => setCountdowns((p) => reinsert(p, cd, index)),
     });
   };
 
@@ -864,7 +916,7 @@ export default function FamilyWallPlanner() {
     const tempId = (isLiveMode ? "tmp-s" : "s-") + Date.now();
     setShopping((p) => [{ id: tempId, item, category, checked: false }, ...p]);
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "create", table: "Shopping", fields: { Item: item, Category: category, Checked: false } }), {
+    save(() => hubPost({ action: "addShopping", item, category }), {
       error: "Couldn't add the item.",
       onDone: (r) => r.id && (idMapRef.current[tempId] = r.id),
       revert: () => setShopping((p) => p.filter((x) => x.id !== tempId)),
@@ -875,16 +927,10 @@ export default function FamilyWallPlanner() {
     setEditShopping(null);
     setShopping((p) => p.map((x) => (x.id === it.id ? { ...x, item: d.item, category: d.category, quantity: d.quantity, note: d.note } : x)));
     if (!isLiveMode) return;
-    save(
-      () =>
-        hubPost({
-          action: "update",
-          table: "Shopping",
-          recordId: resolveId(it.id),
-          fields: { Item: d.item, Category: d.category, Quantity: d.quantity ?? null, Description: d.note ?? "" },
-        }),
-      { error: "Couldn't save the item.", revert: () => setShopping((p) => p.map((x) => (x.id === it.id ? it : x))) }
-    );
+    save(() => hubPost({ action: "updateShopping", id: resolveId(it.id), item: d.item, category: d.category, quantity: d.quantity ?? null, note: d.note ?? null }), {
+      error: "Couldn't save the item.",
+      revert: () => setShopping((p) => p.map((x) => (x.id === it.id ? it : x))),
+    });
   };
 
   const handleDeleteShopping = (it: ShoppingItem) => {
@@ -892,14 +938,9 @@ export default function FamilyWallPlanner() {
     const index = shopping.findIndex((x) => x.id === it.id);
     setShopping((p) => p.filter((x) => x.id !== it.id));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "delete", table: "Shopping", recordId: resolveId(it.id) }), {
+    save(() => hubPost({ action: "deleteShopping", id: resolveId(it.id) }), {
       error: "Couldn't remove the item.",
-      revert: () =>
-        setShopping((p) => {
-          const next = [...p];
-          next.splice(Math.min(index, next.length), 0, it);
-          return next;
-        }),
+      revert: () => setShopping((p) => reinsert(p, it, index)),
     });
   };
 
@@ -908,7 +949,7 @@ export default function FamilyWallPlanner() {
     const date = today || localDate();
     setShopping((p) => p.map((s) => (s.id === item.id ? { ...s, checked, checkedDate: checked ? date : undefined } : s)));
     if (!isLiveMode) return;
-    save(() => hubPost({ action: "update", table: "Shopping", recordId: resolveId(item.id), fields: { Checked: checked, CheckedDate: checked ? date : null } }), {
+    save(() => hubPost({ action: "toggleShopping", id: resolveId(item.id), checked }), {
       error: "Couldn't save that change.",
       revert: () => setShopping((p) => p.map((s) => (s.id === item.id ? { ...s, checked: !checked, checkedDate: item.checkedDate } : s))),
     });
@@ -917,6 +958,28 @@ export default function FamilyWallPlanner() {
   const todaysMeal = mealFor(meals, today);
   const sleeping = sleep.enabled && nowMs >= awakeUntil && inSleepWindow(sleep.sleepAt, sleep.wakeAt, new Date(nowMs));
   const currentTemp = weather?.current_weather?.temperature ? `${Math.round(weather.current_weather.temperature)}°F` : "";
+  const framePhotos = isLiveMode ? frame.map((id) => `/api/photos/${id}`) : DEMO_PHOTOS;
+
+  /* ---------------- Screens before the app ---------------- */
+
+  if (status === "loading") {
+    return (
+      <div className="app-shell flex w-screen items-center justify-center bg-sky-50">
+        <div className="text-center text-slate-500">
+          <div className="mb-3 animate-bounce text-5xl">🏡</div>
+          <p className="font-semibold">Loading your family hub…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (status === "signedOut") {
+    return (
+      <div className="app-shell w-screen overflow-hidden bg-sky-50">
+        <Welcome onSignedIn={() => { setStatus("loading"); fetchAllData(); }} onDemo={enterDemo} />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -925,7 +988,7 @@ export default function FamilyWallPlanner() {
       className="app-shell relative flex w-screen select-none flex-col overflow-hidden bg-sky-50 px-3 pt-3 text-slate-800"
     >
       {screensaverActive && (
-        <PhotoFrame photos={photos} time={currentTime} date={currentDate} temp={currentTemp} plain={!!sleep.plainFrame} onClose={closeScreensaver} />
+        <PhotoFrame photos={framePhotos} time={currentTime} date={currentDate} temp={currentTemp} plain={!!sleep.plainFrame} onClose={closeScreensaver} />
       )}
 
       {sleeping && (
@@ -957,20 +1020,28 @@ export default function FamilyWallPlanner() {
       {/* Header */}
       <header className="mb-3 flex shrink-0 items-center justify-between rounded-2xl bg-white shadow-sm px-4 py-2.5">
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => {
-              if (!isLiveMode) setShowPinModal(true); // demo mode: connect with the PIN
-              else if (parentMode) setParentUntil(0); // lock now
-              else setPendingParent(() => () => {}); // ask for the PIN
-            }}
-            className={`flex items-center gap-1.5 rounded-xl p-2 ${isLiveMode && parentMode ? "bg-emerald-500/15 text-emerald-600" : "bg-amber-500/15 text-amber-600"}`}
-            title={!isLiveMode ? "Demo mode — tap to enter PIN" : parentMode ? "Parent mode is on. Tap to lock." : "Locked. Tap to enter the PIN."}
-          >
-            {isLiveMode && parentMode ? <Unlock className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
-            {isLiveMode && <span className="pr-1 text-xs font-bold">{parentMode ? "Parent mode" : "Parents"}</span>}
-          </button>
+          {!isLiveMode ? (
+            <button onClick={() => setStatus("signedOut")} className="flex items-center gap-1.5 rounded-xl bg-amber-500/15 p-2 text-amber-600" title="This is a demo. Tap to sign in or connect.">
+              <LogIn className="h-5 w-5" />
+              <span className="pr-1 text-xs font-bold">Sign in</span>
+            </button>
+          ) : signedIn ? (
+            <a href="/admin" className="flex items-center gap-1.5 rounded-xl bg-emerald-500/15 p-2 text-emerald-600" title="You're signed in as a parent. Open the Admin page.">
+              <ShieldCheck className="h-5 w-5" />
+              <span className="pr-1 text-xs font-bold">Admin</span>
+            </a>
+          ) : (
+            <button
+              onClick={() => (parentMode ? lockParent() : setPendingParent(() => () => {}))}
+              className={`flex items-center gap-1.5 rounded-xl p-2 ${parentMode ? "bg-emerald-500/15 text-emerald-600" : "bg-amber-500/15 text-amber-600"}`}
+              title={parentMode ? "Parent mode is on. Tap to lock." : "Locked. Tap to enter the PIN."}
+            >
+              {parentMode ? <Unlock className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
+              <span className="pr-1 text-xs font-bold">{parentMode ? "Parent mode" : "Parents"}</span>
+            </button>
+          )}
           <div>
-            <h1 className="text-lg font-bold leading-tight">{isLiveMode ? "Family Hub" : "Family Hub (Demo)"}</h1>
+            <h1 className="text-lg font-bold leading-tight">{isLiveMode ? familyName || "Family Hub" : "Family Hub (Demo)"}</h1>
             <p className="text-xs text-slate-500">{currentDate}</p>
           </div>
         </div>
@@ -1007,11 +1078,26 @@ export default function FamilyWallPlanner() {
         {activeTab === "tasks" && (
           <TasksTab
             kids={kids}
+            parents={parents}
             tasks={tasks}
             today={today}
             onToggle={toggleTask}
             onPlace={(task, toKid, where) => requireParent(() => placeTask(task, toKid, where))}
             parentMode={parentMode}
+            onEdit={(task) => requireParent(() => setEditTask(task))}
+            onAddForParent={(parentId) => requireParent(() => setTaskModal({ defaultTarget: parentId }))}
+            onAddKid={() => requireParent(() => setShowKids(true))}
+          />
+        )}
+        {activeTab === "grab" && (
+          <GrabTab
+            tasks={tasks}
+            people={people}
+            today={today}
+            parentMode={parentMode}
+            onClaim={claimChore}
+            onUndo={toggleTask}
+            onAdd={() => requireParent(() => setTaskModal({ defaultTarget: GRAB }))}
             onEdit={(task) => requireParent(() => setEditTask(task))}
           />
         )}
@@ -1056,28 +1142,29 @@ export default function FamilyWallPlanner() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
+                aria-label={tab.label}
                 className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition ${
                   active ? "bg-indigo-500 text-white shadow-lg" : "text-slate-600 active:bg-sky-100"
                 }`}
               >
                 <Icon className="h-4 w-4" />
-                {tab.label}
+                <span className={active ? "" : "hidden lg:inline"}>{tab.label}</span>
               </button>
             );
           })}
         </nav>
-        <button onClick={() => requireParent(() => setShowAddTask(true))} className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 active:scale-95">
+        <button onClick={() => requireParent(() => setTaskModal({}))} className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 active:scale-95">
           <Plus className="h-4 w-4" /> Add Task
         </button>
       </footer>
 
-      {showAddTask && <TaskModal kids={kids} pin={pin} onSave={(t, _imageChanged, who) => handleAddTask(t, who)} onClose={() => setShowAddTask(false)} />}
+      {taskModal && <TaskModal kids={kids} parents={parents} defaultTarget={taskModal.defaultTarget} onSave={(t, _imageChanged, targets) => handleAddTask(t, targets)} onClose={() => setTaskModal(null)} />}
       {editTask && (
         <TaskModal
           kids={kids}
-          pin={pin}
+          parents={parents}
           task={editTask}
-          onSave={(t, imageChanged) => handleEditTask(editTask, t, imageChanged)}
+          onSave={(t, imageChanged, targets) => handleEditTask(editTask, t, imageChanged, targets[0])}
           onDelete={() => handleDeleteTask(editTask)}
           onClose={() => setEditTask(null)}
         />
@@ -1101,33 +1188,26 @@ export default function FamilyWallPlanner() {
       )}
       {editMealDate && <MealEditor date={editMealDate} meals={meals} onSave={(d) => saveMealDays([d])} onClose={() => setEditMealDate(null)} />}
       {planMonth && <MealPlanner month={planMonth} meals={meals} onSave={saveMealDays} onClose={() => setPlanMonth(null)} />}
-      {showAddReward && <RewardModal pin={pin} onSave={(r) => handleAddReward(r)} onClose={() => setShowAddReward(false)} />}
+      {showAddReward && <RewardModal onSave={(r) => handleAddReward(r)} onClose={() => setShowAddReward(false)} />}
       {editReward && (
         <RewardModal
-          pin={pin}
           reward={editReward}
           onSave={(r, imageChanged) => handleEditReward(editReward, r, imageChanged)}
           onDelete={() => handleDeleteReward(editReward)}
           onClose={() => setEditReward(null)}
         />
       )}
-      {pendingParent && (
-        <ParentPinModal
-          expectedLength={/^\d+$/.test(pin) ? pin.length : 0}
-          numeric={/^\d+$/.test(pin)}
-          onSubmit={unlockParent}
-          onClose={() => setPendingParent(null)}
-        />
-      )}
+      {pendingParent && <ParentPinModal expectedLength={0} onSubmit={unlockWithPin} onClose={() => setPendingParent(null)} />}
       {showKids && (
         <KidsManager
           kids={kids}
+          parents={parents}
           contributions={contributions}
-          onAdd={addKid}
+          onAdd={addMember}
           onPhoto={setKidPhoto}
           onMove={moveKid}
           onColor={setKidColor}
-          onRemove={removeKid}
+          onRemove={removeMember}
           onClose={() => setShowKids(false)}
         />
       )}
@@ -1138,6 +1218,10 @@ export default function FamilyWallPlanner() {
             setShowSettings(false);
             setShowKids(true);
           }}
+          onAdmin={() => {
+            window.location.href = "/admin";
+          }}
+          onSignOut={signedIn ? signOut : undefined}
           onClose={() => setShowSettings(false)}
           onSave={(v) => {
             setSleep(v);
@@ -1148,13 +1232,6 @@ export default function FamilyWallPlanner() {
             }
             setShowSettings(false);
           }}
-        />
-      )}
-      {showPinModal && (
-        <PinModal
-          onClose={() => setShowPinModal(false)}
-          onTry={connectWithPin}
-          lockedMinutes={guard.lockedUntil > nowMs ? Math.max(1, Math.round((guard.lockedUntil - Date.now()) / 60000)) : 0}
         />
       )}
     </div>

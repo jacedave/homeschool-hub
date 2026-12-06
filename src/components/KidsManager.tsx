@@ -9,8 +9,9 @@ import type { Contribution, Kid } from "@/lib/types";
 
 interface Props {
   kids: Kid[];
+  parents: Kid[];
   contributions: Contribution[];
-  onAdd: (k: { name: string; color: string; photo?: string }) => Promise<void>;
+  onAdd: (k: { name: string; color: string; photo?: string; kind: "kid" | "parent" }) => Promise<void>;
   onPhoto: (kid: Kid, photo: string) => Promise<void>;
   onMove: (kid: Kid, dir: -1 | 1) => Promise<void>;
   onColor: (kid: Kid, color: string) => Promise<void>;
@@ -52,10 +53,11 @@ function PhotoButtons({ onPhoto, compact }: { onPhoto: (dataUrl: string) => void
   );
 }
 
-export default function KidsManager({ kids, contributions, onAdd, onPhoto, onMove, onColor, onRemove, onClose }: Props) {
+export default function KidsManager({ kids, parents, contributions, onAdd, onPhoto, onMove, onColor, onRemove, onClose }: Props) {
   const [name, setName] = useState("");
   const [color, setColor] = useState(COLORS[kids.length % COLORS.length]);
   const [photo, setPhoto] = useState<string | undefined>();
+  const [kind, setKind] = useState<"kid" | "parent">("kid");
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -80,18 +82,20 @@ export default function KidsManager({ kids, contributions, onAdd, onPhoto, onMov
         </div>
 
         <div className="space-y-2">
-          {kids.map((k, i) => {
-            const saved = contributions.some((c) => c.kidId === k.id);
+          {[...kids, ...parents].map((k) => {
+            const isParent = k.kind === "parent";
+            const i = kids.findIndex((x) => x.id === k.id);
+            const saved = !isParent && contributions.some((c) => c.kidId === k.id);
             return (
               <div key={k.id} className="rounded-2xl bg-sky-50 p-3">
                 <div className="flex items-center gap-3">
                   <Avatar kid={k} size={52} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-base font-bold text-slate-800">{k.name}</p>
-                    <p className="text-xs text-slate-500">{k.stars}★</p>
+                    <p className="text-xs text-slate-500">{isParent ? "Parent · reminders only, no stars" : `${k.stars}★`}</p>
                   </div>
-                  <button disabled={i === 0 || busy} onClick={() => run(() => onMove(k, -1))} aria-label="Move up" className="rounded-xl bg-white p-2.5 text-slate-600 active:scale-90 disabled:opacity-30"><ChevronUp className="h-5 w-5" /></button>
-                  <button disabled={i === kids.length - 1 || busy} onClick={() => run(() => onMove(k, 1))} aria-label="Move down" className="rounded-xl bg-white p-2.5 text-slate-600 active:scale-90 disabled:opacity-30"><ChevronDown className="h-5 w-5" /></button>
+                  {!isParent && <button disabled={i === 0 || busy} onClick={() => run(() => onMove(k, -1))} aria-label="Move up" className="rounded-xl bg-white p-2.5 text-slate-600 active:scale-90 disabled:opacity-30"><ChevronUp className="h-5 w-5" /></button>}
+                  {!isParent && <button disabled={i === kids.length - 1 || busy} onClick={() => run(() => onMove(k, 1))} aria-label="Move down" className="rounded-xl bg-white p-2.5 text-slate-600 active:scale-90 disabled:opacity-30"><ChevronDown className="h-5 w-5" /></button>}
                   <button
                     disabled={busy}
                     onClick={() => {
@@ -115,7 +119,7 @@ export default function KidsManager({ kids, contributions, onAdd, onPhoto, onMov
                 <div className="mt-2.5 pl-1"><PhotoButtons compact onPhoto={(p) => run(() => onPhoto(k, p))} /></div>
                 {confirmId === k.id && (
                   <div className="mt-3 rounded-xl bg-rose-50 p-3">
-                    <p className="text-sm text-rose-700">Remove {k.name}? Their stars are deleted, and their tasks will no longer show up.</p>
+                    <p className="text-sm text-rose-700">Remove {k.name}? {isParent ? "Their reminders and chores are deleted." : "Their stars and tasks are deleted."}</p>
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <button onClick={() => setConfirmId(null)} className="rounded-xl bg-white py-2.5 text-sm font-bold text-slate-600">Keep</button>
                       <button onClick={() => run(async () => { await onRemove(k); setConfirmId(null); })} className="rounded-xl bg-rose-500 py-2.5 text-sm font-bold text-white">Remove</button>
@@ -134,7 +138,7 @@ export default function KidsManager({ kids, contributions, onAdd, onPhoto, onMov
             e.preventDefault();
             if (!name.trim()) return;
             run(async () => {
-              await onAdd({ name: name.trim(), color, photo });
+              await onAdd({ name: name.trim(), color, photo, kind });
               setName("");
               setPhoto(undefined);
               setColor(COLORS[(kids.length + 1) % COLORS.length]);
@@ -142,6 +146,14 @@ export default function KidsManager({ kids, contributions, onAdd, onPhoto, onMov
           }}
         >
           <p className="text-sm font-bold text-slate-700">Add someone</p>
+          <div className="grid grid-cols-2 gap-2">
+            {([["kid", "A kid", "Earns stars"], ["parent", "A parent", "Reminders and chores, no stars"]] as const).map(([k, title, hint]) => (
+              <button type="button" key={k} onClick={() => setKind(k)} className={`rounded-xl p-2.5 text-left ${kind === k ? "bg-indigo-500 text-white" : "bg-sky-50 text-slate-600"}`}>
+                <span className="block text-sm font-bold">{title}</span>
+                <span className="block text-[11px] opacity-80">{hint}</span>
+              </button>
+            ))}
+          </div>
           <div className="flex items-center gap-3">
             <Avatar kid={{ name: name || "?", color, photo }} size={52} />
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" className="min-w-0 flex-1 rounded-xl border border-sky-100 bg-sky-50 px-3.5 py-3 text-slate-800" />

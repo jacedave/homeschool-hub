@@ -3,6 +3,7 @@
 import React, { useRef, useState } from "react";
 import { ArrowUpToLine, BookOpen, CheckCircle2, Circle, Pencil, Repeat, Sparkles, Star, X } from "lucide-react";
 import Avatar from "./Avatar";
+import ParentsStrip from "./ParentsStrip";
 import { kidColor } from "@/lib/colors";
 import { isVisibleToday, sortedKidTasks, type TaskPlacement } from "@/lib/rules";
 import type { Kid, TaskItem } from "@/lib/types";
@@ -20,6 +21,11 @@ interface Props {
   /** True while a parent has unlocked the app: shows the edit buttons. */
   parentMode: boolean;
   onEdit: (task: TaskItem) => void;
+  /** The parents, shown in their own strip with their reminders. */
+  parents: Kid[];
+  onAddForParent: (parentId: string) => void;
+  /** For a brand-new family with no kids yet. */
+  onAddKid: () => void;
 }
 
 interface DragState {
@@ -51,7 +57,7 @@ function TaskPicture({ task, size = 96 }: { task: TaskItem; size?: number }) {
   return null;
 }
 
-export default function TasksTab({ kids, tasks, onToggle, onPlace, today, parentMode, onEdit }: Props) {
+export default function TasksTab({ kids, tasks, onToggle, onPlace, today, parentMode, onEdit, parents, onAddForParent, onAddKid }: Props) {
   const [drag, setDrag] = useState<DragState | null>(null);
   const [hover, setHover] = useState<Hover>({});
   const [holdingId, setHoldingId] = useState<string | null>(null);
@@ -135,7 +141,21 @@ export default function TasksTab({ kids, tasks, onToggle, onPlace, today, parent
 
   return (
     <>
-      <div className="grid h-full gap-3" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+      <div className="flex h-full flex-col">
+      <ParentsStrip parents={parents} tasks={tasks} today={today} parentMode={parentMode} onToggle={onToggle} onAdd={onAddForParent} onEdit={onEdit} />
+      {kids.length === 0 ? (
+        <div className="flex min-h-0 flex-1 items-center justify-center rounded-3xl border border-sky-100 bg-white p-8 text-center shadow-sm">
+          <div className="max-w-sm space-y-3">
+            <div className="text-6xl">👋</div>
+            <h2 className="text-2xl font-extrabold text-slate-800">Welcome! Let&apos;s add your kids.</h2>
+            <p className="text-slate-500">Each kid gets a column of chores and their own star count.</p>
+            <button onClick={onAddKid} className="rounded-2xl bg-indigo-500 px-6 py-3.5 text-base font-bold text-white shadow active:scale-95">
+              {parentMode ? "Add the kids" : "A parent can add the kids"}
+            </button>
+          </div>
+        </div>
+      ) : (
+      <div className="grid min-h-0 flex-1 gap-3" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {kids.map((kid) => {
           const style = kidColor(kid.color);
           const kidTasks = sortedKidTasks(tasks, kid.id).filter((t) => isVisibleToday(t, today));
@@ -225,6 +245,8 @@ export default function TasksTab({ kids, tasks, onToggle, onPlace, today, parent
             </section>
           );
         })}
+      </div>
+      )}
       </div>
 
       {/* While dragging: the floating task and a drop zone for "move to top". */}

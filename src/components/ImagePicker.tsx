@@ -27,7 +27,6 @@ const SYNONYMS: Record<string, string[]> = {
 const SUGGESTIONS = ["ice cream", "movie night", "pizza", "video game", "playground", "swimming", "bike", "party", "toy", "book", "star", "trophy"];
 
 interface Props {
-  pin: string;
   /** Currently chosen picture URL, if any. */
   imageUrl?: string;
   /** Currently chosen emoji, if any (shown when there is no picture). */
@@ -38,7 +37,7 @@ interface Props {
 }
 
 /** Search clip art or photos (Pixabay), or pick an emoji instead. */
-export default function ImagePicker({ pin, imageUrl, emoji, onPickImage, onPickEmoji, onClear }: Props) {
+export default function ImagePicker({ imageUrl, emoji, onPickImage, onPickEmoji, onClear }: Props) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"clipart" | "photo" | "emoji">("clipart");
   const [query, setQuery] = useState("");
@@ -72,9 +71,7 @@ export default function ImagePicker({ pin, imageUrl, emoji, onPickImage, onPickE
     setLoading(true);
     setError("");
     try {
-      const res = await fetch(`/api/images?q=${encodeURIComponent(q)}&kind=${kind === "photo" ? "photo" : "clipart"}`, {
-        headers: { "x-family-pin": pin },
-      });
+      const res = await fetch(`/api/images?q=${encodeURIComponent(q)}&kind=${kind === "photo" ? "photo" : "clipart"}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Search failed.");
       setResults(data.results);

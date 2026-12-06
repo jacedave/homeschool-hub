@@ -67,23 +67,60 @@ function NumberField({ label, value, onChange, placeholder, invalid, tone }: { l
   );
 }
 
-export type NewTask = Omit<TaskItem, "id" | "completed" | "dueToday" | "lastCompletedDate">;
+/** The "person" for a chore that anyone can pick. */
+export const GRAB = "__grab__";
 
-/** Add a task, or edit one when `task` is given. */
-export function TaskModal({ kids, pin, task, onSave, onDelete, onClose }: { kids: Kid[]; pin: string; task?: TaskItem; onSave: (t: NewTask, imageChanged: boolean, assigneeIds: string[]) => void; onDelete?: () => void; onClose: () => void }) {
+export interface NewTask {
+  title: string;
+  category: TaskCategory;
+  points: number;
+  repeat: RepeatMode;
+  repeatDays: string[];
+  imageUrl?: string;
+  icon?: string;
+  /** Shows on this day and stays until done. */
+  dueDate?: string;
+  /** Parents' own items only: hidden on shared screens. */
+  isPrivate?: boolean;
+}
+
+/**
+ * Add a task, or edit one when `task` is given. A task can be for kids (earning stars), for a parent (a reminder
+ * or chore with no stars), or "up for grabs" for anyone. When adding, several people can be picked at once.
+ */
+export function TaskModal({
+  kids,
+  parents,
+  task,
+  defaultTarget,
+  onSave,
+  onDelete,
+  onClose,
+}: {
+  kids: Kid[];
+  parents: Kid[];
+  task?: TaskItem;
+  defaultTarget?: string;
+  onSave: (t: NewTask, imageChanged: boolean, targets: string[]) => void;
+  onDelete?: () => void;
+  onClose: () => void;
+}) {
   const [title, setTitle] = useState(task?.title ?? "");
-  // When adding, one or more children can be picked and the task is copied to each.
-  const [selected, setSelected] = useState<string[]>(kids[0] ? [kids[0].id] : []);
-  const [noKid, setNoKid] = useState(false);
-  const [assignee, setAssignee] = useState(task?.assigneeId ?? kids[0]?.id ?? "");
+  const [targets, setTargets] = useState<string[]>(task ? [task.grab ? GRAB : task.assigneeId] : defaultTarget ? [defaultTarget] : kids[0] ? [kids[0].id] : parents[0] ? [parents[0].id] : [GRAB]);
+  const [noTarget, setNoTarget] = useState(false);
   const [category, setCategory] = useState<TaskCategory>(task?.category ?? "school");
-  const [points, setPoints] = useState(task ? String(task.points) : "");
+  const [points, setPoints] = useState(task && task.points > 0 ? String(task.points) : "");
   const [pointsMissing, setPointsMissing] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>(task?.repeat ?? "none");
   const [days, setDays] = useState<string[]>(task?.repeatDays ?? []);
+  const [dueDate, setDueDate] = useState(task?.dueDate ?? "");
+  const [isPrivate, setIsPrivate] = useState(task?.isPrivate ?? false);
   const [imageUrl, setImageUrl] = useState(task?.imageUrl ?? "");
   const [icon, setIcon] = useState(task?.icon ?? "");
   const [imageChanged, setImageChanged] = useState(false);
+
+  const earnsStars = targets.some((t) => t === GRAB || kids.some((k) => k.id === t));
+  const onlyParents = targets.length > 0 && targets.every((t) => parents.some((p) => p.id === t));
 
   const repeatOptions: [RepeatMode, string][] = [
     ["none", "Once"],
@@ -92,99 +129,89 @@ export function TaskModal({ kids, pin, task, onSave, onDelete, onClose }: { kids
     ["custom", "Pick days"],
   ];
 
+  const pick = (id: string) => {
+    setNoTarget(false);
+    setPointsMissing(false);
+    // When editing there is just one person; when adding, any number can be picked.
+    setTargets((cur) => (task ? [id] : cur.includes(id) ? cur.filter((x) => x !== id) : id === GRAB ? [GRAB] : [...cur.filter((x) => x !== GRAB), id]));
+  };
+
+  const chip = (id: string, person: Kid | null) => {
+    const on = targets.includes(id);
+    const st = kidColor(person?.color ?? "purple");
+    return (
+      <button
+        type="button"
+        key={id}
+        onClick={() => pick(id)}
+        className={`flex items-center gap-2 rounded-full border-2 py-1.5 pl-1.5 pr-4 text-sm font-bold active:scale-95 ${on ? `${st.solid} border-transparent text-white` : `${st.border} ${st.bg} ${st.text}`}`}
+      >
+        {person ? <Avatar kid={person} size={30} /> : <span className="flex h-[30px] w-[30px] items-center justify-center rounded-full bg-white/80 text-base">🙋</span>}
+        {person ? person.name : "Anyone (up for grabs)"}
+      </button>
+    );
+  };
+
   return (
-    <Shell title={task ? "Edit Task" : "Add Schoolwork or Chore"} onClose={onClose}>
+    <Shell title={task ? "Edit Task" : onlyParents ? "Add a Reminder or Chore" : "Add Schoolwork or Chore"} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (!title.trim()) return;
+          if (targets.length === 0) return setNoTarget(true);
           const stars = parseInt(points, 10);
-          if (!task && selected.length === 0) return setNoKid(true);
-          if (!stars || stars < 1) return setPointsMissing(true);
-          onSave({
-            title: title.trim(),
-            assigneeId: task ? assignee : selected[0],
-            assignee: kids.find((k) => k.id === (task ? assignee : selected[0]))?.name ?? "",
-            category,
-            points: stars,
-            repeat,
-            repeatDays: repeat === "custom" ? days : [],
-            imageUrl: imageUrl || undefined,
-            icon: !imageUrl && icon ? icon : undefined,
-          }, imageChanged, task ? [assignee] : selected);
+          if (earnsStars && (!stars || stars < 1)) return setPointsMissing(true);
+          onSave(
+            {
+              title: title.trim(),
+              category,
+              points: earnsStars ? stars : 0,
+              repeat,
+              repeatDays: repeat === "custom" ? days : [],
+              imageUrl: imageUrl || undefined,
+              icon: !imageUrl && icon ? icon : undefined,
+              dueDate: repeat === "none" && dueDate ? dueDate : undefined,
+              isPrivate: onlyParents && isPrivate,
+            },
+            imageChanged,
+            targets
+          );
         }}
       >
-        <input required autoFocus placeholder="Task title (e.g., Practice Piano)" value={title} onChange={(e) => setTitle(e.target.value)} className={input} />
-        {task ? (
-          <div className="grid grid-cols-2 gap-2">
-            <select value={assignee} onChange={(e) => setAssignee(e.target.value)} className={input}>
-              {kids.map((k) => (
-                <option key={k.id} value={k.id}>{k.name}</option>
-              ))}
-            </select>
-            <select value={category} onChange={(e) => setCategory(e.target.value as TaskCategory)} className={input}>
-              <option value="school">Schoolwork</option>
-              <option value="chore">Chore</option>
-            </select>
-          </div>
-        ) : (
-          <>
-            <div>
-              <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">Who is it for?</p>
-              <div className="flex flex-wrap gap-2">
-                {kids.map((k) => {
-                  const on = selected.includes(k.id);
-                  const st = kidColor(k.color);
-                  return (
-                    <button
-                      type="button"
-                      key={k.id}
-                      onClick={() => {
-                        setNoKid(false);
-                        setSelected((cur) => (on ? cur.filter((id) => id !== k.id) : [...cur, k.id]));
-                      }}
-                      className={`flex items-center gap-2 rounded-full border-2 py-1.5 pl-1.5 pr-4 text-sm font-bold active:scale-95 ${on ? `${st.solid} border-transparent text-white` : `${st.border} ${st.bg} ${st.text}`}`}
-                    >
-                      <Avatar kid={k} size={30} />
-                      {k.name}
-                    </button>
-                  );
-                })}
-                {kids.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNoKid(false);
-                      setSelected(selected.length === kids.length ? [] : kids.map((k) => k.id));
-                    }}
-                    className="rounded-full bg-sky-50 px-4 py-2.5 text-sm font-bold text-indigo-600 active:scale-95"
-                  >
-                    {selected.length === kids.length ? "Clear" : "Everyone"}
-                  </button>
-                )}
-              </div>
-              {noKid && <p className="mt-1.5 text-sm font-semibold text-rose-600">Choose at least one child.</p>}
-              {selected.length > 1 && <p className="mt-1.5 text-xs text-slate-500">A copy of this task will be added for each of them.</p>}
-            </div>
-            <select value={category} onChange={(e) => setCategory(e.target.value as TaskCategory)} className={input}>
-              <option value="school">Schoolwork</option>
-              <option value="chore">Chore</option>
-            </select>
-          </>
-        )}
+        <input required autoFocus placeholder={onlyParents ? "e.g., Call the dentist" : "Task title (e.g., Practice Piano)"} value={title} onChange={(e) => setTitle(e.target.value)} className={input} />
+
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Who is it for?</p>
+          {kids.length > 0 && <div className="flex flex-wrap gap-2">{kids.map((k) => chip(k.id, k))}</div>}
+          {kids.length > 1 && !task && (
+            <button type="button" onClick={() => { setNoTarget(false); setTargets(kids.map((k) => k.id)); }} className="rounded-full bg-sky-50 px-4 py-2 text-sm font-bold text-indigo-600 active:scale-95">
+              All the kids
+            </button>
+          )}
+          {parents.length > 0 && (
+            <>
+              <p className="pt-1 text-xs font-semibold uppercase tracking-wider text-slate-400">Parents (no stars)</p>
+              <div className="flex flex-wrap gap-2">{parents.map((p) => chip(p.id, p))}</div>
+            </>
+          )}
+          <div className="pt-1">{chip(GRAB, null)}</div>
+          {noTarget && <p className="text-sm font-semibold text-rose-600">Choose who it is for.</p>}
+          {targets.length > 1 && <p className="text-xs text-slate-500">A copy will be added for each person.</p>}
+          {targets.includes(GRAB) && <p className="text-xs text-slate-500">Anyone can pick this one. Whoever does gets the stars.</p>}
+        </div>
+
+        <select value={category} onChange={(e) => setCategory(e.target.value as TaskCategory)} className={input}>
+          <option value="school">Schoolwork</option>
+          <option value="chore">Chore</option>
+        </select>
 
         <div>
           <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">Repeat</p>
           <div className="grid grid-cols-4 gap-1.5">
-            {repeatOptions.map(([value, label]) => (
-              <button
-                type="button"
-                key={value}
-                onClick={() => setRepeat(value)}
-                className={`rounded-xl py-2.5 text-xs font-bold ${repeat === value ? "bg-indigo-500 text-white" : "bg-sky-50 text-slate-600"}`}
-              >
-                {label}
+            {repeatOptions.map(([value, text]) => (
+              <button type="button" key={value} onClick={() => setRepeat(value)} className={`rounded-xl py-2.5 text-xs font-bold ${repeat === value ? "bg-indigo-500 text-white" : "bg-sky-50 text-slate-600"}`}>
+                {text}
               </button>
             ))}
           </div>
@@ -193,12 +220,7 @@ export function TaskModal({ kids, pin, task, onSave, onDelete, onClose }: { kids
               {DAY_ABBRS.map((d) => {
                 const on = days.includes(d);
                 return (
-                  <button
-                    type="button"
-                    key={d}
-                    onClick={() => setDays((cur) => (on ? cur.filter((x) => x !== d) : [...cur, d]))}
-                    className={`rounded-lg py-2 text-xs font-bold ${on ? "bg-sky-500 text-white" : "bg-sky-50 text-slate-500"}`}
-                  >
+                  <button type="button" key={d} onClick={() => setDays((cur) => (on ? cur.filter((x) => x !== d) : [...cur, d]))} className={`rounded-lg py-2 text-xs font-bold ${on ? "bg-sky-500 text-white" : "bg-sky-50 text-slate-500"}`}>
                     {d}
                   </button>
                 );
@@ -208,12 +230,30 @@ export function TaskModal({ kids, pin, task, onSave, onDelete, onClose }: { kids
           {repeat !== "none" && <p className="mt-1.5 text-xs text-slate-500">Resets automatically each day after it&apos;s completed.</p>}
         </div>
 
-        <NumberField label="Star points" value={points} onChange={(v) => { setPoints(v); setPointsMissing(false); }} placeholder="How many?" invalid={pointsMissing} tone="text-amber-600" />
+        {repeat === "none" && (
+          <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500">
+            Show it starting on (optional)
+            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={`${input} mt-1.5`} />
+            <span className="mt-1 block text-[11px] font-medium normal-case tracking-normal text-slate-400">It appears that day and stays until it&apos;s done. Leave empty to show it now.</span>
+          </label>
+        )}
+
+        {earnsStars && <NumberField label="Star points" value={points} onChange={(v) => { setPoints(v); setPointsMissing(false); }} placeholder="How many?" invalid={pointsMissing} tone="text-amber-600" />}
         {pointsMissing && <p className="-mt-2 text-sm font-semibold text-rose-600">Enter how many stars this is worth.</p>}
+
+        {onlyParents && (
+          <button type="button" onClick={() => setIsPrivate(!isPrivate)} className={`flex w-full items-center justify-between rounded-xl px-4 py-3 text-left text-sm font-bold ${isPrivate ? "bg-indigo-500 text-white" : "bg-sky-50 text-slate-600"}`}>
+            <span>
+              Keep it private
+              <span className="block text-xs font-medium opacity-80">Hidden on the shared screen. Shows when a parent unlocks.</span>
+            </span>
+            <span>{isPrivate ? "On" : "Off"}</span>
+          </button>
+        )}
 
         <div>
           <p className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">Picture or emoji (optional)</p>
-          <ImagePicker pin={pin} imageUrl={imageUrl} emoji={icon} onPickImage={(u) => { setImageUrl(u); setIcon(""); setImageChanged(true); }} onPickEmoji={(e) => { setIcon(e); setImageUrl(""); setImageChanged(true); }} onClear={() => { setImageUrl(""); setIcon(""); setImageChanged(true); }} />
+          <ImagePicker imageUrl={imageUrl} emoji={icon} onPickImage={(u) => { setImageUrl(u); setIcon(""); setImageChanged(true); }} onPickEmoji={(e) => { setIcon(e); setImageUrl(""); setImageChanged(true); }} onClear={() => { setImageUrl(""); setIcon(""); setImageChanged(true); }} />
         </div>
 
         <button type="submit" className="w-full rounded-xl bg-indigo-500 py-3 text-sm font-bold text-white active:scale-95">{task ? "Save changes" : "Save Task"}</button>
@@ -226,7 +266,7 @@ export function TaskModal({ kids, pin, task, onSave, onDelete, onClose }: { kids
 export type NewReward = Omit<RewardItem, "id">;
 
 /** Add a reward, or edit one when `reward` is given. */
-export function RewardModal({ pin, reward, onSave, onDelete, onClose }: { pin: string; reward?: RewardItem; onSave: (r: NewReward, imageChanged: boolean) => void; onDelete?: () => void; onClose: () => void }) {
+export function RewardModal({ reward, onSave, onDelete, onClose }: { reward?: RewardItem; onSave: (r: NewReward, imageChanged: boolean) => void; onDelete?: () => void; onClose: () => void }) {
   const [title, setTitle] = useState(reward?.title ?? "");
   const [cost, setCost] = useState(reward ? String(reward.cost) : "");
   const [costMissing, setCostMissing] = useState(false);
@@ -251,7 +291,6 @@ export function RewardModal({ pin, reward, onSave, onDelete, onClose }: { pin: s
         <NumberField label="Cost (stars)" value={cost} onChange={(v) => { setCost(v); setCostMissing(false); }} placeholder="How many?" invalid={costMissing} tone="text-amber-600" />
         {costMissing && <p className="-mt-2 text-sm font-semibold text-rose-600">Enter how many stars this costs.</p>}
         <ImagePicker
-          pin={pin}
           imageUrl={imageUrl}
           emoji={icon}
           onPickImage={(u) => {
@@ -294,68 +333,24 @@ export function RewardModal({ pin, reward, onSave, onDelete, onClose }: { pin: s
   );
 }
 
-/** Connect to the family's live data. After too many wrong tries the app stays in demo mode for a while. */
-export function PinModal({ onTry, lockedMinutes, onClose }: { onTry: (pin: string) => Promise<{ status: "ok" | "wrong" | "locked" | "error"; triesLeft?: number }>; lockedMinutes: number; onClose: () => void }) {
+/**
+ * Asks for the family PIN before a parent-only action. `onSubmit` checks it with the server and returns
+ * null when it's right, or a message to show when it isn't.
+ */
+export function ParentPinModal({ expectedLength, onSubmit, onClose }: { expectedLength: number; onSubmit: (pin: string) => Promise<string | null>; onClose: () => void }) {
   const [pin, setPin] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const locked = lockedMinutes > 0;
 
-  return (
-    <Shell title="Unlock Family Mode" onClose={onClose} width="w-80">
-      <form
-        className="space-y-4"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (locked || busy || !pin) return;
-          setBusy(true);
-          const result = await onTry(pin);
-          setBusy(false);
-          setPin("");
-          if (result.status === "ok") onClose();
-          else if (result.status === "wrong") {
-            const left = result.triesLeft;
-            setMessage(`That PIN isn't right.${left ? ` ${left} ${left === 1 ? "try" : "tries"} left.` : ""}`);
-          } else if (result.status === "error") setMessage("Couldn't reach the server. Check the connection and try again.");
-          else setMessage("");
-        }}
-      >
-        <input
-          type="password"
-          autoFocus
-          disabled={locked}
-          placeholder="Family PIN"
-          value={pin}
-          onChange={(e) => {
-            setPin(e.target.value);
-            setMessage("");
-          }}
-          className={`${input} text-center text-lg tracking-widest disabled:opacity-50`}
-        />
-        {locked ? (
-          <p className="rounded-xl bg-rose-50 p-3 text-center text-sm font-semibold text-rose-700">
-            Too many wrong tries. Demo mode is locked in for about {lockedMinutes} more minute{lockedMinutes === 1 ? "" : "s"}.
-          </p>
-        ) : (
-          message && <p className="text-center text-sm font-semibold text-rose-600">{message}</p>
-        )}
-        <button type="submit" disabled={locked || busy} className="w-full rounded-xl bg-emerald-500 py-3 text-sm font-bold text-slate-950 active:scale-95 disabled:opacity-40">
-          {busy ? "Checking…" : "Connect"}
-        </button>
-      </form>
-    </Shell>
-  );
-}
-
-/** Asks for the family PIN before a parent-only action. `onSubmit` returns true when the PIN is right. */
-export function ParentPinModal({ expectedLength, numeric, onSubmit, onClose }: { expectedLength: number; numeric: boolean; onSubmit: (pin: string) => boolean; onClose: () => void }) {
-  const [pin, setPin] = useState("");
-  const [wrong, setWrong] = useState(false);
-
-  const attempt = (value: string) => {
-    if (onSubmit(value)) return;
-    setWrong(true);
-    setPin("");
+  const attempt = async (value: string) => {
+    if (busy || !value) return;
+    setBusy(true);
+    const problem = await onSubmit(value);
+    setBusy(false);
+    if (problem) {
+      setMessage(problem);
+      setPin("");
+    }
   };
 
   return (
@@ -378,21 +373,24 @@ export function ParentPinModal({ expectedLength, numeric, onSubmit, onClose }: {
         </div>
         <input
           type="password"
-          inputMode={numeric ? "numeric" : "text"}
+          inputMode="numeric"
           autoFocus
           autoComplete="off"
           value={pin}
+          disabled={busy}
           onChange={(e) => {
-            setWrong(false);
+            setMessage("");
             setPin(e.target.value);
-            // PINs with a known length unlock as soon as the last digit is typed.
+            // When the PIN's length is known, unlock as soon as the last digit is typed.
             if (expectedLength && e.target.value.length >= expectedLength) attempt(e.target.value);
           }}
           placeholder="PIN"
-          className={`${input} text-center text-2xl tracking-[0.5em] ${wrong ? "border-rose-400 bg-rose-50" : ""}`}
+          className={`${input} text-center text-2xl tracking-[0.5em] ${message ? "border-rose-400 bg-rose-50" : ""}`}
         />
-        {wrong && <p className="text-center text-sm font-semibold text-rose-600">That PIN isn&apos;t right. Try again.</p>}
-        <button type="submit" className="w-full rounded-xl bg-indigo-500 py-3 text-sm font-bold text-white active:scale-95">Unlock</button>
+        {message && <p className="text-center text-sm font-semibold text-rose-600">{message}</p>}
+        <button type="submit" disabled={busy} className="w-full rounded-xl bg-indigo-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-50">
+          {busy ? "Checking…" : "Unlock"}
+        </button>
       </form>
     </div>
   );
