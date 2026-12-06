@@ -40,9 +40,17 @@ function connectionUrl(): string {
   return databaseUrl().replace(/^libsql:\/\//i, "https://");
 }
 
+/**
+ * Every Turso query is an HTTP request made with `fetch`, and Next.js quietly caches `fetch` results in route
+ * handlers that only export GET: the same query with the same arguments keeps returning its first-ever answer,
+ * forever, across deployments. Asking for "no-store" on every request turns that off at the source, so no route
+ * can forget to opt out.
+ */
+const uncachedFetch: typeof fetch = (input, init) => fetch(input, { ...init, cache: "no-store" });
+
 export function getClient(): Client {
   if (!globalForDb.__hubClient) {
-    globalForDb.__hubClient = createClient({ url: connectionUrl(), authToken: process.env.TURSO_AUTH_TOKEN });
+    globalForDb.__hubClient = createClient({ url: connectionUrl(), authToken: process.env.TURSO_AUTH_TOKEN, fetch: uncachedFetch });
   }
   return globalForDb.__hubClient;
 }
