@@ -33,7 +33,10 @@ export async function readJson<T = Record<string, unknown>>(req: NextRequest): P
 export function route(fn: (req: NextRequest, params?: unknown) => Promise<NextResponse>) {
   return async (req: NextRequest, ctx?: unknown) => {
     try {
-      return await fn(req, ctx);
+      const res = await fn(req, ctx);
+      // Everything here is private, per-family data: never let a browser or CDN reuse an old answer.
+      if (!res.headers.has("Cache-Control")) res.headers.set("Cache-Control", "private, no-store");
+      return res;
     } catch (e) {
       if (e instanceof HttpError) {
         return NextResponse.json({ error: e.message, ...e.extra }, { status: e.status });

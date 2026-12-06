@@ -52,7 +52,7 @@ export default function AdminPage() {
   }, []);
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/admin");
+    const res = await fetch("/api/admin", { cache: "no-store" });
     if (res.ok) {
       setData(await res.json());
       setGate("ready");
