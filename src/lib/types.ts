@@ -1,4 +1,4 @@
-export type TabType = "tasks" | "calendar" | "rewards" | "meals" | "shopping";
+export type TabType = "tasks" | "grab" | "calendar" | "rewards" | "meals" | "shopping";
 export type TaskCategory = "school" | "chore";
 export type RepeatMode = "none" | "daily" | "weekdays" | "custom";
 
@@ -11,15 +11,25 @@ export interface Kid {
   color: string;
   /** Small profile picture as a data URL. */
   photo?: string;
+  /** Parents appear on the board with their own reminders and chores, but never earn stars. */
+  kind?: "kid" | "parent";
 }
 
 export interface TaskItem {
   id: string;
   title: string;
-  /** The kid this task belongs to, by the kid's ID. Everything matches on this. */
+  /** Who this task belongs to, by ID (empty for chores that are up for grabs). Everything matches on this. */
   assigneeId: string;
-  /** The kid's name, for display. It follows the kid if they are renamed. */
+  /** The person's name, for display. It follows them if they are renamed. */
   assignee: string;
+  /** An up-for-grabs chore: anyone can pick it, which gives it to them and completes it. */
+  grab?: boolean;
+  /** Who completed it (matters for up-for-grabs chores). */
+  completedById?: string;
+  /** For reminders: shows on this day (and stays until done). */
+  dueDate?: string;
+  /** Hidden on shared devices until a parent unlocks. */
+  isPrivate?: boolean;
   category: TaskCategory;
   points: number;
   completed: boolean;
@@ -140,4 +150,31 @@ export interface CelebrationData {
   points?: number;
   icon: string;
   imageUrl?: string;
+}
+
+export type Level = "device" | "parent";
+
+/** Everything the app needs to draw the screens, sent by the server in one go. */
+export interface HubPayload {
+  mode: "live";
+  /** "parent" for signed-in parents and for shared screens in parent mode. */
+  level: Level;
+  /** For a shared screen in parent mode: when that ends. */
+  parentUntil: number | null;
+  /** True for a signed-in parent (not a shared screen). */
+  signedIn: boolean;
+  familyName: string;
+  today: string;
+  timeZone: string;
+  kids: Kid[];
+  parents: Kid[];
+  tasks: TaskItem[];
+  rewards: RewardItem[];
+  contributions: Contribution[];
+  redemptions: Redemption[];
+  meals: MealItem[];
+  shopping: ShoppingItem[];
+  countdowns: Countdown[];
+  /** IDs of the photo frame pictures. */
+  frame: string[];
 }

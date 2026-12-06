@@ -29,6 +29,31 @@ const t = (
   dueToday: true,
 });
 
+export const DEMO_PARENTS: Kid[] = [
+  { id: "p1", name: "Mom", stars: 0, color: "pink", kind: "parent" },
+  { id: "p2", name: "Dad", stars: 0, color: "purple", kind: "parent" },
+];
+
+export const DEMO_PHOTOS = [
+  "https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1600&q=80",
+  "https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=1600&q=80",
+  "https://images.unsplash.com/photo-1447752875215-b2761acb3c5d?w=1600&q=80",
+];
+
+const extra = (id: string, title: string, assigneeId: string, extras: Partial<TaskItem>): TaskItem => ({
+  id,
+  title,
+  assigneeId,
+  assignee: assigneeId === "p1" ? "Mom" : assigneeId === "p2" ? "Dad" : "",
+  category: "chore",
+  points: 0,
+  completed: false,
+  repeat: "none",
+  repeatDays: [],
+  dueToday: true,
+  ...extras,
+});
+
 export const DEMO_TASKS: TaskItem[] = [
   t("t1", "Math Lesson", "Alex", "school", 2, "weekdays"),
   t("t2", "Reading (20 mins)", "Alex", "school", 1),
@@ -39,6 +64,11 @@ export const DEMO_TASKS: TaskItem[] = [
   t("t7", "Clear Dinner Dishes", "Jordan", "chore", 1),
   t("t8", "Colors & Numbers", "Taylor", "school", 1, "weekdays"),
   t("t9", "Put Toys in Bin", "Taylor", "chore", 1),
+  extra("g1", "Wash the car", "", { grab: true, points: 5, icon: "🚗" }),
+  extra("g2", "Pull the weeds", "", { grab: true, points: 3, icon: "🌿" }),
+  extra("g3", "Tidy the playroom", "", { grab: true, points: 2, icon: "🧸", repeat: "daily" }),
+  extra("r1", "Call the dentist", "p1", { icon: "🦷" }),
+  extra("r2", "Take the trash out", "p2", { repeat: "weekdays", icon: "🗑️" }),
 ];
 
 export const DEMO_REWARDS: RewardItem[] = [

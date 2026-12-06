@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authorizePin, lockedMessage } from "@/lib/auth";
+import { getDb } from "@/db";
+import { getCtx, requireParent } from "@/server/auth";
+import { route } from "@/server/http";
 import { fetchJsonCached } from "@/lib/cachedFetch";
 
 const PIXABAY_KEY = process.env.PIXABAY_API_KEY;
@@ -13,15 +15,11 @@ interface PixabayHit {
 
 /**
  * Picture search for tasks and rewards, using Pixabay with its safe-search filter on.
- * The chosen picture is later copied into Airtable (see the "Image" attachment field), so the app
+ * The chosen picture is later copied into our own storage when the task or reward is saved, so the app
  * never depends on Pixabay's servers after that.
  */
-export async function GET(req: NextRequest) {
-  const auth = await authorizePin(req);
-  if (auth.status === "locked") return NextResponse.json({ error: lockedMessage(auth.minutes) }, { status: 429 });
-  if (auth.status !== "ok") {
-    return NextResponse.json({ error: "Unlock live mode to search pictures." }, { status: 401 });
-  }
+export const GET = route(async (req: NextRequest) => {
+  requireParent(await getCtx(getDb(), req)); // searching pictures is part of editing tasks and rewards
   if (!PIXABAY_KEY) {
     return NextResponse.json({ error: "Picture search isn't set up yet. A parent needs to add a free Pixabay key (PIXABAY_API_KEY) to the app's settings." }, { status: 501 });
   }
@@ -52,4 +50,6 @@ export async function GET(req: NextRequest) {
     if ((e as { status?: number }).status === 429) return NextResponse.json({ error: "Picture search is busy. Try again in a minute." }, { status: 429 });
     return NextResponse.json({ error: "Picture search is unavailable right now." }, { status: 502 });
   }
-}
+});
+
+export const dynamic = "force-dynamic";
