@@ -30,9 +30,19 @@ export function databaseLabel(): string {
   }
 }
 
+/**
+ * Turso's "libsql://" address means "keep one WebSocket open and send everything down it". On a serverless host
+ * that pipe can get stuck on a Turso server that stopped receiving updates, and then every read through it is
+ * frozen in the past while writes still succeed. Plain HTTPS makes each query its own request, so there is
+ * nothing to get stuck.
+ */
+function connectionUrl(): string {
+  return databaseUrl().replace(/^libsql:\/\//i, "https://");
+}
+
 export function getClient(): Client {
   if (!globalForDb.__hubClient) {
-    globalForDb.__hubClient = createClient({ url: databaseUrl(), authToken: process.env.TURSO_AUTH_TOKEN });
+    globalForDb.__hubClient = createClient({ url: connectionUrl(), authToken: process.env.TURSO_AUTH_TOKEN });
   }
   return globalForDb.__hubClient;
 }
