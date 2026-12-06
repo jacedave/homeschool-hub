@@ -13,7 +13,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { getDb, getClient, schema, type Db } from "../src/db";
+import { databaseLabel, getDb, getClient, schema, type Db } from "../src/db";
 
 type Row = Record<string, string>;
 
@@ -258,6 +258,7 @@ async function main() {
   }
   const dry = args.includes("--dry-run");
   const result = await importAirtable(db, user.familyId, dir, { dryRun: dry, force: args.includes("--force") });
+  console.log(`Database: ${databaseLabel()}`);
   console.log(dry ? "Dry run (nothing was saved):" : "Imported:");
   for (const [k, v] of Object.entries(result.counts)) console.log(`  ${k}: ${v}`);
   if (result.warnings.length) {

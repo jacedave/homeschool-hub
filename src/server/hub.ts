@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gte, isNull, lt, ne } from "drizzle-orm";
-import { type Db, schema } from "@/db";
+import { databaseLabel, type Db, schema } from "@/db";
 import { addDays } from "@/lib/dates";
 import { isDueOn, parseRepeatDays, todayIn } from "@/lib/rules";
 import type { Contribution, Countdown, HubPayload, Kid, MealItem, Redemption, RewardItem, ShoppingItem, TaskItem } from "@/lib/types";
@@ -221,6 +221,7 @@ export async function buildAdmin(db: Db, ctx: Ctx) {
     toGive: toGive.map((r) => ({ id: r.id, reward: r.rewardTitle, kids: r.kidNames, details: r.details, date: r.date })),
     recent,
     frame,
+    database: databaseLabel(),
     googleConfigured: !!process.env.GOOGLE_CLIENT_ID && !!process.env.GOOGLE_CLIENT_SECRET,
   };
 }

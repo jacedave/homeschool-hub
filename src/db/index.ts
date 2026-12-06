@@ -19,6 +19,17 @@ export function databaseUrl(): string {
   return "file:./data/hub.db";
 }
 
+/** A safe-to-show description of which database is in use (the host or file, never the token). */
+export function databaseLabel(): string {
+  try {
+    const url = databaseUrl();
+    if (url.startsWith("file:")) return `local file (${url.slice(5)})`;
+    return new URL(url.replace(/^libsql:/, "https:")).hostname;
+  } catch {
+    return "unknown";
+  }
+}
+
 export function getClient(): Client {
   if (!globalForDb.__hubClient) {
     globalForDb.__hubClient = createClient({ url: databaseUrl(), authToken: process.env.TURSO_AUTH_TOKEN });

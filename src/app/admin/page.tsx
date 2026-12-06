@@ -19,6 +19,7 @@ interface AdminData {
   recent: Recent[];
   frame: { id: string; source: string; bytes: number }[];
   googleConfigured: boolean;
+  database: string;
 }
 
 type Gate = "loading" | "signIn" | "pin" | "ready";
@@ -543,6 +544,7 @@ function Account({ d }: { d: AdminData }) {
       <ul className="mb-3 text-sm text-slate-600">
         {d.parents.map((p) => <li key={p.id}>{p.name} · {p.email}</li>)}
       </ul>
+      <p className="mb-3 text-xs text-slate-400">Database: {d.database}</p>
       <button
         onClick={async () => {
           await fetch("/api/auth/logout", { method: "POST" });
