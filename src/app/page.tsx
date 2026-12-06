@@ -133,6 +133,7 @@ export default function FamilyWallPlanner() {
 
   const [celebration, setCelebration] = useState<CelebrationData | null>(null);
   const [notice, setNotice] = useState("");
+  const [loadError, setLoadError] = useState("");
 
   const [screensaverActive, setScreensaverActive] = useState(false);
   const [shield, setShield] = useState(false);
@@ -240,6 +241,9 @@ export default function FamilyWallPlanner() {
           clearData();
           setStatus("signedOut");
         }
+      } else if (statusRef.current === "loading") {
+        // The server answered, but with an error (for example the database isn't reachable). Say so instead of spinning forever.
+        setLoadError("The server couldn't load your hub. Check the database settings, then try again.");
       }
 
       if (extRes.ok && hubRes.ok) {
@@ -249,7 +253,7 @@ export default function FamilyWallPlanner() {
       }
     } catch (err) {
       console.error("Sync error:", err);
-      setStatus((s) => (s === "loading" ? "signedOut" : s));
+      if (statusRef.current === "loading") setLoadError("Couldn't reach the server. Check your connection, then try again.");
     }
   }, [clearData]);
 
@@ -966,8 +970,23 @@ export default function FamilyWallPlanner() {
     return (
       <div className="app-shell flex w-screen items-center justify-center bg-sky-50">
         <div className="text-center text-slate-500">
-          <div className="mb-3 animate-bounce text-5xl">🏡</div>
-          <p className="font-semibold">Loading your family hub…</p>
+          <div className={`mb-3 text-5xl ${loadError ? "" : "animate-bounce"}`}>🏡</div>
+          {loadError ? (
+            <>
+              <p className="mb-3 max-w-xs font-semibold text-red-600">{loadError}</p>
+              <button
+                onClick={() => {
+                  setLoadError("");
+                  fetchAllData();
+                }}
+                className="rounded-xl bg-indigo-500 px-5 py-2.5 text-sm font-bold text-white active:scale-95"
+              >
+                Try again
+              </button>
+            </>
+          ) : (
+            <p className="font-semibold">Loading your family hub…</p>
+          )}
         </div>
       </div>
     );
